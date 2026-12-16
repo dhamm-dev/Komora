@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'dashboard.dart';
+import 'chapters.dart';
 import 'updater.dart';
 
 Future<void> main() async {
@@ -82,7 +83,7 @@ class _KomoraState extends State<Komora> {
             child: switch (page) {
               0 => KomoraDashboard(onSearch: () => setState(() => page = 1)),
               1 => const ExplorePage(),
-              2 => const LibraryPage(),
+              2 => const FavoritesPage(),
               _ => SettingsPage(
                 mode: mode,
                 onChange: setMode,

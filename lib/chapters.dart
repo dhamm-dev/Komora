@@ -8,6 +8,128 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'reader.dart';
 
 final readingChanges = ValueNotifier<int>(0);
+final favoriteChanges = ValueNotifier<int>(0);
+
+class FavoriteComic {
+  const FavoriteComic({
+    required this.id,
+    required this.title,
+    required this.cover,
+    required this.description,
+  });
+  final String id, title, cover, description;
+  Map<String, String> toJson() => {
+    'id': id,
+    'title': title,
+    'cover': cover,
+    'description': description,
+  };
+  factory FavoriteComic.fromJson(Map<String, dynamic> value) => FavoriteComic(
+    id: value['id'] as String,
+    title: value['title'] as String,
+    cover: value['cover'] as String? ?? '',
+    description: value['description'] as String? ?? '',
+  );
+}
+
+class FavoriteStore {
+  static const key = 'favorites_v1';
+  static Future<List<FavoriteComic>> all() async {
+    final prefs = await SharedPreferences.getInstance();
+    try {
+      return (jsonDecode(prefs.getString(key) ?? '[]') as List<dynamic>)
+          .whereType<Map<String, dynamic>>()
+          .map(FavoriteComic.fromJson)
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  static Future<void> set(FavoriteComic comic, bool favorite) async {
+    final list = await all();
+    list.removeWhere((item) => item.id == comic.id);
+    if (favorite) list.insert(0, comic);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      key,
+      jsonEncode(list.map((e) => e.toJson()).toList()),
+    );
+    favoriteChanges.value++;
+  }
+}
+
+class FavoritesPage extends StatelessWidget {
+  const FavoritesPage({super.key});
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<int>(
+    valueListenable: favoriteChanges,
+    builder: (context, _, _) => FutureBuilder<List<FavoriteComic>>(
+      future: FavoriteStore.all(),
+      builder: (context, snapshot) {
+        if (!snapshot.hasData) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final items = snapshot.data!;
+        return ListView(
+          padding: const EdgeInsets.all(24),
+          children: [
+            Text(
+              'Pustaka',
+              style: Theme.of(context).textTheme.headlineMedium
+                  ?.copyWith(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            const Text('Komik favoritmu tersimpan di perangkat ini.'),
+            const SizedBox(height: 20),
+            if (items.isEmpty)
+              const Text(
+                'Belum ada komik favorit. Simpan komik dari halaman detail.',
+              ),
+            for (final item in items)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: SizedBox(
+                  width: 48,
+                  height: 68,
+                  child: ComicCover(url: item.cover),
+                ),
+                title: Text(item.title),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => ChapterListPage(
+                      id: item.id,
+                      title: item.title,
+                      cover: item.cover,
+                      description: item.description,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    ),
+  );
+}
+
+class ComicCover extends StatelessWidget {
+  const ComicCover({super.key, required this.url});
+  final String url;
+  @override
+  Widget build(BuildContext context) => url.startsWith('https://')
+      ? Image.network(
+          url,
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => const ColoredBox(
+            color: Color(0xff513a30),
+            child: Center(child: Icon(Icons.broken_image_outlined)),
+          ),
+        )
+      : const ColoredBox(color: Color(0xff513a30));
+}
 
 int readingPercentage(Set<String> finished, Set<String> available) =>
     available.isEmpty
@@ -176,10 +298,44 @@ class ChapterListPage extends StatefulWidget {
 class _ChapterListPageState extends State<ChapterListPage> {
   final api = ChapterApi();
   late Future<List<ChapterData>> chapters;
+  late Future<Map<String, dynamic>> details;
+  bool favorite = false;
+  bool favoriteBusy = true;
   @override
   void initState() {
     super.initState();
     chapters = api.list(widget.id);
+    details = api
+        .request('/v1/manga/detail/${widget.id}')
+        .catchError((_) => <String, dynamic>{});
+    FavoriteStore.all().then((items) {
+      if (mounted) {
+        setState(() {
+          favorite = items.any((item) => item.id == widget.id);
+          favoriteBusy = false;
+        });
+      }
+    });
+  }
+
+  Future<void> toggleFavorite() async {
+    if (favoriteBusy) return;
+    setState(() => favoriteBusy = true);
+    final next = !favorite;
+    try {
+      await FavoriteStore.set(
+        FavoriteComic(
+          id: widget.id,
+          title: widget.title,
+          cover: widget.cover,
+          description: widget.description,
+        ),
+        next,
+      );
+      if (mounted) setState(() => favorite = next);
+    } finally {
+      if (mounted) setState(() => favoriteBusy = false);
+    }
   }
 
   Future<void> open(ChapterData chapter) async {
@@ -208,7 +364,7 @@ class _ChapterListPageState extends State<ChapterListPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(widget.title)),
+    appBar: AppBar(title: const Text('Detail komik')),
     body: FutureBuilder<List<ChapterData>>(
       future: chapters,
       builder: (context, snapshot) {
@@ -231,24 +387,223 @@ class _ChapterListPageState extends State<ChapterListPage> {
           );
         }
         final items = snapshot.data ?? [];
-        return ListView(
-          padding: const EdgeInsets.all(20),
-          children: [
-            if (widget.description.isNotEmpty) Text(widget.description),
-            const SizedBox(height: 18),
-            Text(
-              'Daftar chapter',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            if (items.isEmpty) const Text('Belum ada chapter.'),
-            for (final chapter in items)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(chapter.label),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => open(chapter),
-              ),
-          ],
+        return ValueListenableBuilder<int>(
+          valueListenable: readingChanges,
+          builder: (context, _, _) => FutureBuilder<List<ReadingRecord>>(
+            future: ReadingStore.all(),
+            builder: (context, reading) {
+              final records = (reading.data ?? []).where(
+                (r) => r.id == widget.id,
+              );
+              final record = records.isEmpty ? null : records.first;
+              final ids = items.map((c) => c.id).toSet();
+              final progress = record == null
+                  ? 0
+                  : readingPercentage(record.finished, ids);
+              ChapterData? resume;
+              if (record != null) {
+                for (final chapter in items) {
+                  if (chapter.id == record.chapterId) {
+                    resume = chapter;
+                    break;
+                  }
+                }
+              }
+              final start = resume ?? (items.isNotEmpty ? items.last : null);
+              final colors = Theme.of(context).colorScheme;
+              return Column(
+                children: [
+                  Expanded(
+                    child: ListView(
+                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+                      children: [
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 24,
+                            horizontal: 16,
+                          ),
+                          decoration: BoxDecoration(
+                            color: colors.surfaceContainerHighest,
+                            borderRadius: BorderRadius.circular(24),
+                          ),
+                          child: Column(
+                            children: [
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(14),
+                                child: SizedBox(
+                                  width: 150,
+                                  height: 210,
+                                  child: ComicCover(url: widget.cover),
+                                ),
+                              ),
+                              const SizedBox(height: 18),
+                              Text(
+                                widget.title,
+                                textAlign: TextAlign.center,
+                                style: Theme.of(context).textTheme.titleLarge
+                                    ?.copyWith(fontWeight: FontWeight.w800),
+                              ),
+                              const SizedBox(height: 10),
+                              Text(
+                                'Shinigami  ·  ${items.length} chapter',
+                                style: Theme.of(context).textTheme.bodyMedium,
+                              ),
+                              FutureBuilder<Map<String, dynamic>>(
+                                future: details,
+                                builder: (context, data) {
+                                  final json =
+                                      data.data?['data']
+                                          as Map<String, dynamic>?;
+                                  final rating = json?['user_rate'];
+                                  return rating is num
+                                      ? Padding(
+                                          padding: const EdgeInsets.only(
+                                            top: 8,
+                                          ),
+                                          child: Text(
+                                            'Rating sumber: $rating / 10',
+                                          ),
+                                        )
+                                      : const SizedBox.shrink();
+                                },
+                              ),
+                              const SizedBox(height: 12),
+                              OutlinedButton.icon(
+                                onPressed: favoriteBusy ? null : toggleFavorite,
+                                icon: Icon(
+                                  favorite
+                                      ? Icons.bookmark
+                                      : Icons.bookmark_border,
+                                ),
+                                label: Text(
+                                  favorite
+                                      ? 'Tersimpan di favorit'
+                                      : 'Simpan ke favorit',
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 20),
+                        Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: colors.surfaceContainerHighest,
+                            borderRadius: BorderRadius.circular(18),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      'Progres membaca',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleMedium
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                    ),
+                                  ),
+                                  Text('$progress%'),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              LinearProgressIndicator(value: progress / 100),
+                              const SizedBox(height: 8),
+                              Text(
+                                record?.chapterLabel ?? 'Belum mulai membaca',
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 20),
+                        Text(
+                          'Informasi & sinopsis',
+                          style: Theme.of(context).textTheme.titleLarge
+                              ?.copyWith(fontWeight: FontWeight.bold),
+                        ),
+                        FutureBuilder<Map<String, dynamic>>(
+                          future: details,
+                          builder: (context, data) {
+                            final json =
+                                data.data?['data'] as Map<String, dynamic>?;
+                            final taxonomy =
+                                json?['taxonomy'] as Map<String, dynamic>?;
+                            final genres =
+                                (taxonomy?['Genre'] as List<dynamic>? ?? [])
+                                    .whereType<Map<String, dynamic>>()
+                                    .map((e) => e['name'])
+                                    .whereType<String>()
+                                    .toList();
+                            if (genres.isEmpty) return const SizedBox.shrink();
+                            return Padding(
+                              padding: const EdgeInsets.only(top: 12),
+                              child: Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                children: [
+                                  for (final genre in genres)
+                                    Chip(label: Text(genre)),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          widget.description.isEmpty
+                              ? 'Sinopsis belum tersedia.'
+                              : widget.description,
+                        ),
+                        const SizedBox(height: 28),
+                        Text(
+                          'Daftar chapter',
+                          style: Theme.of(context).textTheme.titleLarge
+                              ?.copyWith(fontWeight: FontWeight.bold),
+                        ),
+                        const SizedBox(height: 8),
+                        if (items.isEmpty) const Text('Belum ada chapter.'),
+                        for (final chapter in items)
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(chapter.label),
+                            subtitle:
+                                record?.finished.contains(chapter.id) == true
+                                ? const Text('Selesai dibaca')
+                                : null,
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: () => open(chapter),
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (start != null)
+                    SafeArea(
+                      top: false,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+                        child: SizedBox(
+                          width: double.infinity,
+                          child: FilledButton.icon(
+                            onPressed: () => open(start),
+                            icon: const Icon(Icons.menu_book),
+                            label: Text(
+                              resume == null
+                                  ? 'Mulai membaca · ${start.label}'
+                                  : 'Lanjutkan · ${start.label}',
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
         );
       },
     ),
@@ -265,15 +620,43 @@ class ChapterReaderPage extends StatefulWidget {
 class _ChapterReaderPageState extends State<ChapterReaderPage> {
   late Future<List<Uri>> pages;
   late int page;
+  late ReadingRecord record;
+  List<ChapterData> chapterList = [];
   @override
   void initState() {
     super.initState();
-    page = widget.record.page;
-    pages = ChapterApi().pages(widget.record.chapterId);
+    record = widget.record;
+    page = record.page;
+    pages = ChapterApi().pages(record.chapterId);
+    ChapterApi()
+        .list(record.id)
+        .then((items) {
+          if (mounted) setState(() => chapterList = items);
+        })
+        .catchError((_) {});
+  }
+
+  Future<void> goToChapter(ChapterData chapter) async {
+    final next = ReadingRecord(
+      id: record.id,
+      title: record.title,
+      cover: record.cover,
+      chapterId: chapter.id,
+      chapterLabel: chapter.label,
+      page: 0,
+      finished: {...record.finished},
+    );
+    await ReadingStore.save(next);
+    if (!mounted) return;
+    setState(() {
+      record = next;
+      page = 0;
+      pages = ChapterApi().pages(next.chapterId);
+    });
   }
 
   void save({bool finish = false}) {
-    final r = widget.record;
+    final r = record;
     if (finish) r.finished.add(r.chapterId);
     final done = {...r.finished};
     ReadingStore.save(
@@ -295,25 +678,28 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
     builder: (context, snapshot) {
       if (snapshot.connectionState != ConnectionState.done) {
         return Scaffold(
-          appBar: AppBar(title: Text(widget.record.chapterLabel)),
+          appBar: AppBar(title: Text(record.chapterLabel)),
           body: const Center(child: CircularProgressIndicator()),
         );
       }
       if (snapshot.hasError) {
         return Scaffold(
-          appBar: AppBar(title: Text(widget.record.chapterLabel)),
+          appBar: AppBar(title: Text(record.chapterLabel)),
           body: Center(
             child: TextButton(
-              onPressed: () => setState(
-                () => pages = ChapterApi().pages(widget.record.chapterId),
-              ),
+              onPressed: () =>
+                  setState(() => pages = ChapterApi().pages(record.chapterId)),
               child: const Text('Gagal memuat chapter. Coba lagi'),
             ),
           ),
         );
       }
+      final chapterIndex = chapterList.indexWhere(
+        (chapter) => chapter.id == record.chapterId,
+      );
       return ComicReader(
-        title: widget.record.chapterLabel,
+        key: ValueKey(record.chapterId),
+        title: record.chapterLabel,
         pages: snapshot.data ?? [],
         initialPage: page,
         onPageChanged: (value) {
@@ -322,10 +708,14 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
         },
         onFinish: () {
           save(finish: true);
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Chapter ditandai selesai.')),
-          );
         },
+        onPreviousChapter:
+            chapterIndex >= 0 && chapterIndex + 1 < chapterList.length
+            ? () => goToChapter(chapterList[chapterIndex + 1])
+            : null,
+        onNextChapter: chapterIndex > 0
+            ? () => goToChapter(chapterList[chapterIndex - 1])
+            : null,
       );
     },
   );

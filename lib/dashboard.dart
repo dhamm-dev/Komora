@@ -85,13 +85,14 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
   final pageController = PageController();
   Timer? timer;
   int active = 0;
+  bool autoPlay = true;
   List<Manga> slides = [];
   @override
   void initState() {
     super.initState();
     reload();
     timer = Timer.periodic(const Duration(seconds: 6), (_) {
-      if (!mounted ||
+      if (!mounted || !autoPlay ||
           MediaQuery.disableAnimationsOf(context) ||
           slides.length < 2 ||
           !pageController.hasClients) {
@@ -185,6 +186,14 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
                             ),
                           ),
                         ),
+                        Positioned(top: 8, right: 8, child: Material(
+                          color: const Color(0xb0000000), shape: const CircleBorder(),
+                          child: IconButton(
+                            tooltip: autoPlay ? 'Jeda banner otomatis' : 'Putar banner otomatis',
+                            onPressed: () => setState(() => autoPlay = !autoPlay),
+                            icon: Icon(autoPlay ? Icons.pause : Icons.play_arrow, color: Colors.white),
+                          ),
+                        )),
                       ],
                     ),
                   ),
@@ -342,19 +351,27 @@ class ReadingShelf extends StatelessWidget {
       if (!snapshot.hasData) return const LinearProgressIndicator();
       final records = snapshot.data!;
       if (records.isEmpty) return const Text('Riwayat bacaanmu akan muncul di sini.');
-      return Column(children: [for (final record in records) ListTile(
-        contentPadding: EdgeInsets.zero,
-        leading: SizedBox(width: 48, height: 68, child: Cover(url: record.cover)),
-        title: Text(record.title, maxLines: 2, overflow: TextOverflow.ellipsis),
-        subtitle: FutureBuilder<List<ChapterData>>(
-          future: ChapterApi().list(record.id), builder: (context, chapters) {
-            if (!chapters.hasData) return Text('${record.chapterLabel} · ${chapters.hasError ? 'Progres tidak tersedia' : 'Memuat progres'}');
-            final ids = chapters.data!.map((c) => c.id).toSet();
-            final percentage = readingPercentage(record.finished, ids);
-            return Text('${record.chapterLabel} · $percentage% selesai');
-          }),
-        trailing: IconButton(tooltip: 'Lanjut membaca', icon: const Icon(Icons.play_circle_outline), onPressed: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ChapterReaderPage(record: record)))),
-      )]);
+      return SizedBox(height: 290, child: ListView.separated(scrollDirection: Axis.horizontal,
+        itemCount: records.length, separatorBuilder: (_, _) => const SizedBox(width: 12),
+        itemBuilder: (context, i) {
+          final record = records[i];
+          return SizedBox(width: 150, child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ChapterReaderPage(record: record))),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              ClipRRect(borderRadius: BorderRadius.circular(14), child: SizedBox(width: 150, height: 172,
+                child: Stack(fit: StackFit.expand, children: [Cover(url: record.cover),
+                  const Align(alignment: Alignment.bottomRight, child: Padding(padding: EdgeInsets.all(8), child: Icon(Icons.play_circle_fill, color: Colors.white, size: 36)))]))),
+              const SizedBox(height: 7), Text(record.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.bold)),
+              Text(record.chapterLabel, maxLines: 1, overflow: TextOverflow.ellipsis),
+              FutureBuilder<List<ChapterData>>(future: ChapterApi().list(record.id), builder: (context, chapters) {
+                if (!chapters.hasData) return Text(chapters.hasError ? 'Progres tidak tersedia' : 'Memuat progres', style: Theme.of(context).textTheme.bodySmall);
+                final percentage = readingPercentage(record.finished, chapters.data!.map((c) => c.id).toSet());
+                return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  LinearProgressIndicator(value: percentage / 100), Text('$percentage% selesai', style: Theme.of(context).textTheme.bodySmall)]);
+              }),
+            ])));
+        }));
     }));
 }
 
