@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'dashboard.dart';
+import 'updater.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -20,6 +21,8 @@ class Komora extends StatefulWidget {
 class _KomoraState extends State<Komora> {
   late ThemeMode mode;
   int page = 0;
+  final updates = UpdateService();
+  final messengerKey = GlobalKey<ScaffoldMessengerState>();
   @override
   void initState() {
     super.initState();
@@ -27,6 +30,19 @@ class _KomoraState extends State<Komora> {
       (m) => m.name == widget.prefs.getString('theme'),
       orElse: () => ThemeMode.system,
     );
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await updates.check();
+      if (!mounted || updates.available == null) return;
+      messengerKey.currentState?.showSnackBar(
+        SnackBar(
+          content: Text('Pembaruan ${updates.available!.version} tersedia.'),
+          action: SnackBarAction(
+            label: 'Lihat',
+            onPressed: () => setState(() => page = 3),
+          ),
+        ),
+      );
+    });
   }
 
   void setMode(ThemeMode value) {
@@ -52,6 +68,7 @@ class _KomoraState extends State<Komora> {
 
     return MaterialApp(
       title: 'Komora',
+      scaffoldMessengerKey: messengerKey,
       debugShowCheckedModeBanner: false,
       theme: theme(Brightness.light),
       darkTheme: theme(Brightness.dark),
@@ -66,7 +83,11 @@ class _KomoraState extends State<Komora> {
               0 => KomoraDashboard(onSearch: () => setState(() => page = 1)),
               1 => const ExplorePage(),
               2 => const LibraryPage(),
-              _ => SettingsPage(mode: mode, onChange: setMode),
+              _ => SettingsPage(
+                mode: mode,
+                onChange: setMode,
+                updates: updates,
+              ),
             },
           ),
         ),
@@ -285,9 +306,15 @@ class EmptyNotice extends StatelessWidget {
 }
 
 class SettingsPage extends StatelessWidget {
-  const SettingsPage({super.key, required this.mode, required this.onChange});
+  const SettingsPage({
+    super.key,
+    required this.mode,
+    required this.onChange,
+    required this.updates,
+  });
   final ThemeMode mode;
   final ValueChanged<ThemeMode> onChange;
+  final UpdateService updates;
   @override
   Widget build(BuildContext context) => PageShell(
     key: const ValueKey('settings'),
@@ -323,11 +350,7 @@ class SettingsPage extends StatelessWidget {
         ),
       ),
       const SizedBox(height: 24),
-      const EmptyNotice(
-        icon: Icons.system_update_outlined,
-        title: 'Pembaruan aplikasi',
-        message: 'Pemeriksaan dan unduhan pembaruan sedang disiapkan.',
-      ),
+      UpdatePanel(service: updates),
     ],
   );
 }
