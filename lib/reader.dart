@@ -1,6 +1,7 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'cache.dart';
 
 enum ReadingDirection { vertical, leftToRight, rightToLeft }
 
@@ -144,30 +145,11 @@ class _ComicReaderState extends State<ComicReader> {
   }
 }
 
-class ComicPage extends StatefulWidget {
+class ComicPage extends StatelessWidget {
   const ComicPage({super.key, required this.uri, required this.number, this.onLoaded});
   final Uri uri;
   final int number;
   final VoidCallback? onLoaded;
-  @override State<ComicPage> createState() => _ComicPageState();
-}
-class _ComicPageState extends State<ComicPage> {
-  int attempt = 0;
-  bool reported = false;
-  @override Widget build(BuildContext context) => Image.network(widget.uri.toString(),
-    key: ValueKey('${widget.uri}-$attempt'), width: double.infinity, fit: BoxFit.fitWidth,
-    semanticLabel: 'Halaman ${widget.number}',
-    frameBuilder: (context, child, frame, synchronous) {
-      if ((frame != null || synchronous) && !reported) {
-        reported = true;
-        WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) widget.onLoaded?.call(); });
-      }
-      return child;
-    },
-    loadingBuilder: (context, child, progress) => progress == null ? child : const SizedBox(height: 180, child: Center(child: CircularProgressIndicator())),
-    errorBuilder: (context, error, stack) => SizedBox(height: 180, child: Center(child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-      Text('Halaman ${widget.number} gagal dimuat.', style: const TextStyle(color: Colors.white)),
-      TextButton(onPressed: () { NetworkImage(widget.uri.toString()).evict(); setState(() { attempt++; reported = false; }); }, child: const Text('Coba lagi')),
-    ]))),
-  );
+  @override Widget build(BuildContext context) => CachedComicImage(url: uri.toString(), fit: BoxFit.fitWidth, foregroundColor: Colors.white,
+    semanticLabel: 'Halaman $number', onLoaded: onLoaded);
 }

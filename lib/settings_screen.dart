@@ -1,0 +1,124 @@
+import 'dart:io';
+import 'package:file_picker/file_picker.dart';
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'appearance.dart';
+import 'cache.dart';
+import 'chapters.dart';
+import 'updater.dart';
+import 'backup.dart';
+
+class KomoraSettings extends StatefulWidget {
+  const KomoraSettings({super.key, required this.prefs, required this.appearance, required this.mode, required this.onMode, required this.updates, required this.onUpdatePreferenceChanged});
+  final SharedPreferences prefs;
+  final Appearance appearance;
+  final ThemeMode mode;
+  final ValueChanged<ThemeMode> onMode;
+  final UpdateService updates;
+  final VoidCallback onUpdatePreferenceChanged;
+  @override State<KomoraSettings> createState() => _KomoraSettingsState();
+}
+
+class _KomoraSettingsState extends State<KomoraSettings> {
+  static const channel = MethodChannel('dev.dhamm.komora/updates');
+  static const colors = <(String, int)>[('Oranye', 0xffff8b36), ('Merah', 0xffd04c43), ('Biru', 0xff236ba5), ('Hijau', 0xff218460), ('Ungu', 0xff7954a7)];
+  late Future<int> cacheSize;
+  late Future<String> version;
+  bool working = false;
+  @override void initState() {
+    super.initState();
+    cacheSize = KomoraCache.instance.size();
+    version = channel.invokeMethod<String>('version').then((v) => v ?? '?').catchError((_) => '?');
+  }
+  void message(String text) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text))); }
+  Future<void> clearCache() async {
+    setState(() => working = true);
+    try { await KomoraCache.instance.clear(); if (mounted) setState(() => cacheSize = KomoraCache.instance.size()); message('Cache berhasil dihapus.'); }
+    catch (_) { message('Cache tidak dapat dihapus.'); }
+    finally { if (mounted) setState(() => working = false); }
+  }
+  Future<void> backup() async {
+    setState(() => working = true);
+    try {
+      final records = await ReadingStore.all();
+      final bytes = ReadingBackup.encode(records);
+      final path = await FilePicker.platform.saveFile(dialogTitle: 'Simpan backup riwayat', fileName: 'komora-riwayat.json', bytes: bytes, type: FileType.custom, allowedExtensions: ['json']);
+      if (path != null) message('Backup riwayat berhasil disimpan.');
+    } catch (_) { message('Backup riwayat gagal disimpan.'); }
+    finally { if (mounted) setState(() => working = false); }
+  }
+  Future<void> restore() async {
+    setState(() => working = true);
+    try {
+      final selected = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['json'], withData: true);
+      if (selected == null) return;
+      final file = selected.files.single;
+      if (file.size > 5 * 1024 * 1024) throw const FormatException('Backup terlalu besar');
+      final bytes = file.bytes ?? (file.path != null ? await File(file.path!).readAsBytes() : null);
+      if (bytes == null || bytes.length > 5 * 1024 * 1024) throw const FormatException('Backup tidak tersedia');
+      final records = ReadingBackup.decode(bytes);
+      if (!mounted) return;
+      final replace = await showDialog<bool>(context: context, builder: (context) => AlertDialog(title: const Text('Pulihkan riwayat'),
+        content: Text('${records.length} judul ditemukan. Gabungkan akan memakai data backup jika judul sama.'),
+        actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Batal')),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Gabungkan')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Ganti riwayat'))]));
+      if (replace == null) return;
+      await ReadingStore.restore(records, replace: replace); message('Riwayat berhasil dipulihkan.');
+    } catch (_) { message('Backup tidak valid atau gagal dibaca. Riwayat tidak diubah.'); }
+    finally { if (mounted) setState(() => working = false); }
+  }
+  Widget colorChoices(String title, int selected, ValueChanged<int> change) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    Text(title, style: Theme.of(context).textTheme.titleSmall), const SizedBox(height: 8),
+    Wrap(spacing: 8, runSpacing: 8, children: [for (final color in colors) ChoiceChip(label: Text(color.$1), selected: selected == color.$2,
+      avatar: CircleAvatar(backgroundColor: Color(color.$2), radius: 10), onSelected: (_) => change(color.$2))]),
+  ]);
+  Widget section(BuildContext context, List<Widget> children) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(width: double.infinity, padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(borderRadius: BorderRadius.circular(22),
+        gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+          colors: [colors.primaryContainer.withValues(alpha: .55), colors.surfaceContainerHigh]),
+        border: Border.all(color: colors.primary.withValues(alpha: .22)),
+        boxShadow: [BoxShadow(color: colors.shadow.withValues(alpha: .09), blurRadius: 14, offset: const Offset(0, 5))]),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children));
+  }
+  @override Widget build(BuildContext context) {
+    final appearance = widget.appearance;
+    final auto = widget.prefs.getBool('auto_update_download') ?? false;
+    final wifiOnly = widget.prefs.getBool('auto_update_wifi_only') ?? true;
+    return ListView(padding: const EdgeInsets.fromLTRB(22, 24, 22, 36), children: [
+      Text('Pengaturan', style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w900)),
+      const SizedBox(height: 24),
+      section(context, [Text('Tampilan & tema', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
+      const SizedBox(height: 12), colorChoices('Warna utama', appearance.primary, appearance.setPrimary),
+      const SizedBox(height: 16), colorChoices('Warna aksen', appearance.accent, appearance.setAccent),
+      const SizedBox(height: 16), const Text('Latar belakang'),
+      Wrap(spacing: 8, children: [for (final item in [(BackgroundStyle.defaults, 'Default'), (BackgroundStyle.oled, 'OLED'), (BackgroundStyle.midnight, 'Midnight')])
+        ChoiceChip(label: Text(item.$2), selected: appearance.background == item.$1, onSelected: (_) => appearance.setBackground(item.$1))]),
+      if (appearance.background == BackgroundStyle.defaults) RadioGroup<ThemeMode>(groupValue: widget.mode, onChanged: (v) { if (v != null) widget.onMode(v); }, child: Column(children: [
+        for (final item in [(ThemeMode.system, 'Ikuti sistem'), (ThemeMode.light, 'Terang'), (ThemeMode.dark, 'Gelap')]) RadioListTile<ThemeMode>(value: item.$1, title: Text(item.$2)),
+      ])),
+      ]),
+      const SizedBox(height: 24), section(context, [Text('Penyimpanan & riwayat', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
+      const SizedBox(height: 12), FutureBuilder<int>(future: cacheSize, builder: (context, data) => Text(data.hasData ? 'Cache: ${(data.data! / 1000000).toStringAsFixed(1)} / 300 MB' : 'Menghitung cache...')),
+      const SizedBox(height: 8), Wrap(spacing: 8, children: [OutlinedButton.icon(onPressed: working ? null : clearCache, icon: const Icon(Icons.delete_outline), label: const Text('Hapus cache')),
+        OutlinedButton.icon(onPressed: working ? null : backup, icon: const Icon(Icons.upload_file), label: const Text('Backup riwayat')),
+        OutlinedButton.icon(onPressed: working ? null : restore, icon: const Icon(Icons.restore), label: const Text('Restore riwayat'))]),
+      ]),
+      const SizedBox(height: 24), section(context, [UpdatePanel(service: widget.updates)]),
+      const SizedBox(height: 32), Center(child: Image.asset('assets/mora.png', height: 160, semanticLabel: 'Mora, teman baca Komora')),
+      const SizedBox(height: 12), FutureBuilder<String>(future: version, builder: (context, snapshot) => Center(child: Text('Komora App v${snapshot.data ?? '...'}', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)))),
+      const Center(child: Text('Powered by dhamm-dev')), const SizedBox(height: 12),
+      const Text('Komora adalah ruang untuk menikmati cerita dari berbagai sumber. Mora, gadis kucing yang penasaran, menemanimu menemukan bacaan berikutnya.', textAlign: TextAlign.center),
+      const SizedBox(height: 24), SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Unduh otomatis pembaruan'), subtitle: const Text('Saat Komora terbuka, unduh versi terbaru. Pemasangan tetap perlu konfirmasi.'), value: auto,
+        onChanged: (v) async { await widget.prefs.setBool('auto_update_download', v); if (mounted) { setState(() {}); if (v) widget.onUpdatePreferenceChanged(); } }),
+      if (auto) RadioGroup<bool>(groupValue: wifiOnly, onChanged: (value) async { if (value != null) { await widget.prefs.setBool('auto_update_wifi_only', value); if (mounted) { setState(() {}); widget.onUpdatePreferenceChanged(); } } }, child: const Column(children: [
+        RadioListTile<bool>(value: true, title: Text('Wi-Fi saja')),
+        RadioListTile<bool>(value: false, title: Text('Wi-Fi dan data seluler')),
+      ])),
+    ]);
+  }
+}

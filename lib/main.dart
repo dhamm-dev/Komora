@@ -1,3 +1,4 @@
+import 'dart:async';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -5,6 +6,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'dashboard.dart';
 import 'chapters.dart';
 import 'updater.dart';
+import 'appearance.dart';
+import 'settings_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -19,31 +22,53 @@ class Komora extends StatefulWidget {
   State<Komora> createState() => _KomoraState();
 }
 
-class _KomoraState extends State<Komora> {
+class _KomoraState extends State<Komora> with WidgetsBindingObserver {
   late ThemeMode mode;
   int page = 0;
   final updates = UpdateService();
   final messengerKey = GlobalKey<ScaffoldMessengerState>();
+  late Appearance appearance;
+  Timer? updateTimer;
+  String? lastUpdateNotice;
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    updateTimer = Timer.periodic(const Duration(minutes: 15), (_) {
+      if (widget.prefs.getBool('auto_update_download') ?? false) checkUpdates();
+    });
+    appearance = Appearance(widget.prefs)..addListener(refreshAppearance);
     mode = ThemeMode.values.firstWhere(
       (m) => m.name == widget.prefs.getString('theme'),
       orElse: () => ThemeMode.system,
     );
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      await updates.check();
-      if (!mounted || updates.available == null) return;
-      messengerKey.currentState?.showSnackBar(
-        SnackBar(
-          content: Text('Pembaruan ${updates.available!.version} tersedia.'),
-          action: SnackBarAction(
-            label: 'Lihat',
-            onPressed: () => setState(() => page = 3),
-          ),
-        ),
-      );
+      await checkUpdates();
     });
+  }
+
+  void refreshAppearance() { if (mounted) setState(() {}); }
+  @override void dispose() { updateTimer?.cancel(); WidgetsBinding.instance.removeObserver(this); appearance.removeListener(refreshAppearance); appearance.dispose(); super.dispose(); }
+  @override void didChangeAppLifecycleState(AppLifecycleState state) { if (state == AppLifecycleState.resumed) checkUpdates(); }
+  Future<void> checkUpdates() async {
+    if (updates.busy) return;
+    await updates.check();
+    if (!mounted || updates.available == null) return;
+    if ((widget.prefs.getBool('auto_update_download') ?? false) && !updates.downloaded) {
+      try {
+        final network = await updates.network();
+        final wifiOnly = widget.prefs.getBool('auto_update_wifi_only') ?? true;
+        if (autoDownloadAllowed(enabled: true, wifiOnly: wifiOnly, network: network)) await updates.download();
+      } catch (_) { /* A manual check remains available. */ }
+    }
+    if (!mounted || updates.available == null) return;
+    final notice = '${updates.available!.version}:${updates.downloaded}';
+    if (notice == lastUpdateNotice) return;
+    lastUpdateNotice = notice;
+    messengerKey.currentState?.showSnackBar(SnackBar(
+      content: Text(updates.downloaded ? 'Pembaruan ${updates.available!.version} siap dipasang.' : 'Pembaruan ${updates.available!.version} tersedia.'),
+      action: SnackBarAction(label: 'Lihat', onPressed: () => setState(() => page = 3)),
+    ));
   }
 
   void setMode(ThemeMode value) {
@@ -53,29 +78,18 @@ class _KomoraState extends State<Komora> {
 
   @override
   Widget build(BuildContext context) {
-    ThemeData theme(Brightness brightness) {
-      final dark = brightness == Brightness.dark;
-      final scheme = ColorScheme.fromSeed(
-        seedColor: const Color(0xffb4462c),
-        brightness: brightness,
-        surface: dark ? const Color(0xff201d20) : const Color(0xfffff8f0),
-      );
-      return ThemeData(
-        useMaterial3: true,
-        colorScheme: scheme,
-        scaffoldBackgroundColor: scheme.surface,
-      );
-    }
-
     return MaterialApp(
       title: 'Komora',
       scaffoldMessengerKey: messengerKey,
       debugShowCheckedModeBanner: false,
-      theme: theme(Brightness.light),
-      darkTheme: theme(Brightness.dark),
-      themeMode: mode,
-      home: Scaffold(
-        body: SafeArea(
+      theme: appearance.theme(Brightness.light),
+      darkTheme: appearance.theme(Brightness.dark),
+      themeMode: appearance.background == BackgroundStyle.defaults ? mode : ThemeMode.dark,
+      home: Builder(builder: (context) {
+        final colors = Theme.of(context).colorScheme;
+        return Scaffold(
+        body: DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
+          colors: appearance.background == BackgroundStyle.oled ? [colors.surface, colors.surface] : [colors.primaryContainer.withValues(alpha: .38), colors.surface], stops: const [0, .55])), child: SafeArea(
           child: AnimatedSwitcher(
             duration: MediaQuery.disableAnimationsOf(context)
                 ? Duration.zero
@@ -84,15 +98,17 @@ class _KomoraState extends State<Komora> {
               0 => KomoraDashboard(onSearch: () => setState(() => page = 1)),
               1 => const ExplorePage(),
               2 => const FavoritesPage(),
-              _ => SettingsPage(
-                mode: mode,
-                onChange: setMode,
-                updates: updates,
-              ),
+              _ => KomoraSettings(prefs: widget.prefs, appearance: appearance, mode: mode, onMode: setMode, updates: updates, onUpdatePreferenceChanged: checkUpdates),
             },
           ),
-        ),
-        bottomNavigationBar: NavigationBar(
+        )),
+        bottomNavigationBar: Container(
+          margin: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(26), border: Border.all(color: colors.primary.withValues(alpha: .35)),
+            boxShadow: [BoxShadow(color: Color(appearance.primary).withValues(alpha: .18), blurRadius: 18, offset: const Offset(0, 5))]),
+          child: ClipRRect(borderRadius: BorderRadius.circular(26), child: NavigationBar(
+          backgroundColor: colors.surfaceContainerHigh,
+          indicatorColor: colors.primaryContainer,
           selectedIndex: page,
           onDestinationSelected: (value) => setState(() => page = value),
           destinations: const [
@@ -107,8 +123,10 @@ class _KomoraState extends State<Komora> {
             ),
             NavigationDestination(icon: Icon(Icons.tune), label: 'Pengaturan'),
           ],
+        )),
         ),
-      ),
+      );
+      }),
     );
   }
 }

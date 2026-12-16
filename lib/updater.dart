@@ -8,6 +8,9 @@ import 'package:flutter/services.dart';
 const _channel = MethodChannel('dev.dhamm.komora/updates');
 const _repo = 'dhamm-dev/Komora';
 
+bool autoDownloadAllowed({required bool enabled, required bool wifiOnly, required String network}) =>
+    enabled && (network == 'wifi' || (!wifiOnly && network == 'mobile'));
+
 bool newerVersion(String candidate, String installed) {
   List<int>? parse(String v) {
     final match = RegExp(r'^v?(\d+)\.(\d+)\.(\d+)$').firstMatch(v);
@@ -55,11 +58,14 @@ class UpdateService extends ChangeNotifier {
       if (url == null || url.scheme != 'https' || url.host != 'github.com' || !url.path.startsWith('/$_repo/releases/download/') || !RegExp(r'^sha256:[0-9a-fA-F]{64}$').hasMatch(digest) || size <= 0 || size > 250 * 1024 * 1024) {
         throw const FormatException('Informasi APK atau checksum tidak valid');
       }
+      final wasDownloaded = available?.version == version && downloaded;
       available = UpdateInfo(version, data['body'] as String? ?? '', url.toString(), digest.substring(7).toLowerCase(), size);
-      downloaded = false; message = 'Pembaruan $version tersedia.';
-    } catch (_) { message = 'Pembaruan tidak dapat diperiksa. Periksa koneksi dan coba lagi.'; }
+      downloaded = wasDownloaded; message = wasDownloaded ? 'Unduhan terverifikasi. Siap dipasang.' : 'Pembaruan $version tersedia.';
+    } catch (_) { available = null; downloaded = false; message = 'Pembaruan tidak dapat diperiksa. Periksa koneksi dan coba lagi.'; }
     finally { client.close(force: true); busy = false; notifyListeners(); }
   }
+
+  Future<String> network() async => await _channel.invokeMethod<String>('network') ?? 'none';
 
   Future<void> download() async {
     final update = available; if (update == null || busy) return;

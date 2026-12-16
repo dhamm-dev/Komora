@@ -2,6 +2,8 @@ package dev.dhamm.komora
 
 import android.content.Intent
 import android.net.Uri
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
@@ -18,6 +20,16 @@ class MainActivity : FlutterActivity() {
                 when (call.method) {
                     "version" -> result.success(packageManager.getPackageInfo(packageName, 0).versionName)
                     "path" -> result.success(File(cacheDir, "komora-update.apk").absolutePath)
+                    "network" -> {
+                        val manager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+                        val capabilities = manager.getNetworkCapabilities(manager.activeNetwork)
+                        result.success(when {
+                            capabilities == null || !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) -> "none"
+                            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+                            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobile"
+                            else -> "other"
+                        })
+                    }
                     "install" -> {
                         val file = File(cacheDir, "komora-update.apk")
                         if (!file.isFile) {

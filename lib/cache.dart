@@ -1,0 +1,147 @@
+import 'dart:async';
+import 'dart:collection';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+import 'package:crypto/crypto.dart';
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
+
+class KomoraCache {
+  KomoraCache._() : _testDirectory = null, _downloadOverride = null, _limit = maxBytes;
+  @visibleForTesting
+  KomoraCache.forTesting(Directory directory, {required int limit, required Future<Uint8List> Function(Uri) download})
+      : _testDirectory = directory, _downloadOverride = download, _limit = limit;
+  static final instance = KomoraCache._();
+  static const maxBytes = 300 * 1000 * 1000;
+  static const maxItemBytes = 35 * 1024 * 1024;
+  final Directory? _testDirectory;
+  final Future<Uint8List> Function(Uri)? _downloadOverride;
+  final int _limit;
+  Future<void> _writeLock = Future.value();
+  final Map<String, Future<File>> _pending = {};
+  final Queue<Completer<void>> _waiting = Queue();
+  int _active = 0;
+  Future<void> _acquire() async {
+    if (_active < 3) { _active++; return; }
+    final waiter = Completer<void>(); _waiting.add(waiter); await waiter.future;
+  }
+  void _release() { if (_waiting.isNotEmpty) { _waiting.removeFirst().complete(); } else { _active--; } }
+
+  Future<Directory> _directory() async {
+    if (_testDirectory != null) return _testDirectory.create(recursive: true);
+    final base = await getTemporaryDirectory();
+    return Directory('${base.path}/komora-cache').create(recursive: true);
+  }
+  Future<T> _locked<T>(Future<T> Function() action) {
+    final result = _writeLock.then((_) => action());
+    _writeLock = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return result;
+  }
+  Future<List<File>> _files() async => (await (await _directory()).list().toList()).whereType<File>().where((f) => f.path.endsWith('.cache')).toList();
+  Future<int> size() => _locked(() async {
+    var total = 0;
+    for (final file in await _files()) { if (await file.exists()) total += await file.length(); }
+    return total;
+  });
+  Future<void> clear() => _locked(() async {
+    for (final file in await _files()) { if (await file.exists()) await file.delete(); }
+    PaintingBinding.instance.imageCache.clear();
+    PaintingBinding.instance.imageCache.clearLiveImages();
+  });
+  Future<void> remove(Uri uri, {Map<String, String> headers = const {}}) => _locked(() async {
+    final key = sha256.convert(utf8.encode('${uri.toString()}|${headers.entries.map((e) => '${e.key}:${e.value}').join('|')}')).toString();
+    final file = File('${(await _directory()).path}/$key.cache');
+    if (await file.exists()) await file.delete();
+    PaintingBinding.instance.imageCache.clear();
+  });
+  Future<File> get(Uri uri, {Duration ttl = const Duration(days: 7), Map<String, String> headers = const {}}) {
+    final key = sha256.convert(utf8.encode('${uri.toString()}|${headers.entries.map((e) => '${e.key}:${e.value}').join('|')}')).toString();
+    return _pending.putIfAbsent(key, () {
+      final task = _fetch(uri, key, ttl, headers);
+      task.whenComplete(() => _pending.remove(key)).ignore();
+      return task;
+    });
+  }
+  Future<File> _fetch(Uri uri, String key, Duration ttl, Map<String, String> headers) async {
+    if (uri.scheme != 'https') throw const FormatException('URL tidak aman');
+    final dir = await _directory(); final file = File('${dir.path}/$key.cache');
+    final cached = await _locked(() async {
+      if (!await file.exists()) return false;
+      final stat = await file.stat();
+      if (DateTime.now().difference(stat.modified) > ttl) { await file.delete(); return false; }
+      await file.setLastAccessed(DateTime.now()); return true;
+    });
+    if (cached) return file;
+    await _acquire();
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
+    try {
+      Uint8List data;
+      if (_downloadOverride != null) {
+        data = await _downloadOverride(uri);
+      } else {
+        final request = await client.getUrl(uri);
+        headers.forEach(request.headers.set);
+        final response = await request.close().timeout(const Duration(seconds: 25));
+        if (response.statusCode != 200) throw HttpException('HTTP ${response.statusCode}');
+        final bytes = BytesBuilder(copy: false); var length = 0;
+        await for (final chunk in response.timeout(const Duration(seconds: 30))) {
+          length += chunk.length; if (length > maxItemBytes) throw const FormatException('Gambar terlalu besar');
+          bytes.add(chunk);
+        }
+        data = bytes.takeBytes();
+      }
+      if (data.length > _limit || data.length > maxItemBytes) throw const FormatException('Data terlalu besar untuk cache');
+      return await _locked(() async {
+        final files = await _files();
+        final entries = <(File, FileStat)>[];
+        var used = 0;
+        for (final item in files) { final stat = await item.stat(); if (stat.type == FileSystemEntityType.file) { used += stat.size; entries.add((item, stat)); } }
+        entries.sort((a, b) => a.$2.accessed.compareTo(b.$2.accessed));
+        for (final entry in entries) {
+          if (used + data.length <= _limit) break;
+          if (await entry.$1.exists()) { await entry.$1.delete(); used -= entry.$2.size; }
+        }
+        try { await file.writeAsBytes(data, flush: true); }
+        catch (_) { if (await file.exists()) await file.delete(); rethrow; }
+        return file;
+      });
+    } finally { client.close(force: true); _release(); }
+  }
+}
+
+class CachedComicImage extends StatefulWidget {
+  const CachedComicImage({super.key, required this.url, this.fit = BoxFit.cover, this.semanticLabel, this.onLoaded, this.foregroundColor});
+  final String url;
+  final BoxFit fit;
+  final String? semanticLabel;
+  final VoidCallback? onLoaded;
+  final Color? foregroundColor;
+  @override State<CachedComicImage> createState() => _CachedComicImageState();
+}
+class _CachedComicImageState extends State<CachedComicImage> {
+  late Future<File> file;
+  bool reported = false;
+  Future<File> load() {
+    final uri = Uri.parse(widget.url);
+    return KomoraCache.instance.get(uri, headers: uri.host == 'cdn.shinigami.gg' ? {} : {'Referer': 'https://komikindo.sh/'});
+  }
+  Future<void> retry() async {
+    final uri = Uri.parse(widget.url);
+    final headers = uri.host == 'cdn.shinigami.gg' ? <String, String>{} : {'Referer': 'https://komikindo.sh/'};
+    await KomoraCache.instance.remove(uri, headers: headers);
+    if (mounted) setState(() { reported = false; file = load(); });
+  }
+  @override void initState() { super.initState(); file = load(); }
+  @override void didUpdateWidget(CachedComicImage old) { super.didUpdateWidget(old); if (old.url != widget.url) { reported = false; file = load(); } }
+  @override Widget build(BuildContext context) => FutureBuilder<File>(future: file, builder: (context, snapshot) {
+    if (snapshot.hasError) return SizedBox(height: 180, child: Center(child: TextButton(style: TextButton.styleFrom(foregroundColor: widget.foregroundColor), onPressed: retry, child: const Text('Coba lagi'))));
+    if (!snapshot.hasData) return SizedBox(height: 180, child: Center(child: CircularProgressIndicator(color: widget.foregroundColor)));
+    return Image.file(snapshot.data!, fit: widget.fit, width: double.infinity, semanticLabel: widget.semanticLabel,
+      frameBuilder: (context, child, frame, sync) {
+        if ((frame != null || sync) && !reported) { reported = true; WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) widget.onLoaded?.call(); }); }
+        return child;
+      }, errorBuilder: (_, _, _) => SizedBox(height: 180, child: Center(child: TextButton(style: TextButton.styleFrom(foregroundColor: widget.foregroundColor), onPressed: retry, child: const Text('Gambar gagal. Coba lagi')))));
+  });
+}

@@ -1,11 +1,12 @@
 import 'dart:convert';
-import 'dart:io';
 
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'reader.dart';
+import 'komikindo.dart';
+import 'cache.dart';
 
 final readingChanges = ValueNotifier<int>(0);
 final favoriteChanges = ValueNotifier<int>(0);
@@ -95,6 +96,7 @@ class FavoritesPage extends StatelessWidget {
                   child: ComicCover(url: item.cover),
                 ),
                 title: Text(item.title),
+                subtitle: Text(item.id.startsWith(komikindoPrefix) ? 'KomikIndo' : 'Shinigami'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => Navigator.push(
                   context,
@@ -120,14 +122,7 @@ class ComicCover extends StatelessWidget {
   final String url;
   @override
   Widget build(BuildContext context) => url.startsWith('https://')
-      ? Image.network(
-          url,
-          fit: BoxFit.cover,
-          errorBuilder: (_, _, _) => const ColoredBox(
-            color: Color(0xff513a30),
-            child: Center(child: Icon(Icons.broken_image_outlined)),
-          ),
-        )
+      ? CachedComicImage(url: url)
       : const ColoredBox(color: Color(0xff513a30));
 }
 
@@ -200,7 +195,22 @@ class ReadingStore {
   }
 
   static Future<void> save(ReadingRecord record) {
-    return _pending = _pending.then((_) => _save(record));
+    final operation = _pending.then((_) => _save(record));
+    _pending = operation.catchError((_) {});
+    return operation;
+  }
+
+  static Future<void> restore(List<ReadingRecord> imported, {required bool replace}) {
+    final operation = _pending.then((_) async {
+      final current = replace ? <ReadingRecord>[] : await all();
+      final importedIds = imported.map((r) => r.id).toSet();
+      final merged = [...imported, ...current.where((r) => !importedIds.contains(r.id))];
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(key, jsonEncode(merged.map((r) => r.toJson()).toList()));
+      readingChanges.value++;
+    });
+    _pending = operation.catchError((_) {});
+    return operation;
   }
 
   static Future<void> _save(ReadingRecord record) async {
@@ -221,26 +231,16 @@ class ChapterApi {
     String path, [
     Map<String, String>? params,
   ]) async {
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 12);
-    try {
-      final request = await client.getUrl(
-        Uri.https('api.shinigami.io', path, params),
-      );
-      final response = await request.close().timeout(
-        const Duration(seconds: 20),
-      );
-      if (response.statusCode != 200) {
-        throw const HttpException('Sumber tidak tersedia');
-      }
-      return jsonDecode(await utf8.decoder.bind(response).join())
-          as Map<String, dynamic>;
-    } finally {
-      client.close(force: true);
-    }
+    final uri = Uri.https('api.shinigami.io', path, params);
+    final file = await KomoraCache.instance.get(uri, ttl: const Duration(minutes: 15));
+    try { return jsonDecode(await file.readAsString()) as Map<String, dynamic>; }
+    catch (_) { await KomoraCache.instance.remove(uri); rethrow; }
   }
 
   Future<List<ChapterData>> list(String id) async {
+    if (id.startsWith(komikindoPrefix)) {
+      return (await KomikIndo().chapters(id)).map((e) => ChapterData(e.id, e.number, e.title)).toList();
+    }
     final results = <ChapterData>[];
     String? cursor;
     do {
@@ -264,6 +264,7 @@ class ChapterApi {
   }
 
   Future<List<Uri>> pages(String id) async {
+    if (id.startsWith(komikindoPrefix)) return KomikIndo().pages(id);
     final json = await request('/v1/chapter/detail/$id');
     final data = json['data'] as Map<String, dynamic>;
     final base = Uri.parse(data['base_url'] as String);
@@ -305,8 +306,9 @@ class _ChapterListPageState extends State<ChapterListPage> {
   void initState() {
     super.initState();
     chapters = api.list(widget.id);
-    details = api
-        .request('/v1/manga/detail/${widget.id}')
+    details = (widget.id.startsWith(komikindoPrefix)
+        ? KomikIndo().details(widget.id)
+        : api.request('/v1/manga/detail/${widget.id}'))
         .catchError((_) => <String, dynamic>{});
     FavoriteStore.all().then((items) {
       if (mounted) {
@@ -446,7 +448,7 @@ class _ChapterListPageState extends State<ChapterListPage> {
                               ),
                               const SizedBox(height: 10),
                               Text(
-                                'Shinigami  ·  ${items.length} chapter',
+                                '${widget.id.startsWith(komikindoPrefix) ? 'KomikIndo' : 'Shinigami'}  ·  ${items.length} chapter',
                                 style: Theme.of(context).textTheme.bodyMedium,
                               ),
                               FutureBuilder<Map<String, dynamic>>(
@@ -554,11 +556,11 @@ class _ChapterListPageState extends State<ChapterListPage> {
                           },
                         ),
                         const SizedBox(height: 10),
-                        Text(
-                          widget.description.isEmpty
-                              ? 'Sinopsis belum tersedia.'
-                              : widget.description,
-                        ),
+                        FutureBuilder<Map<String, dynamic>>(future: details, builder: (context, data) {
+                          final info = data.data?['data'] as Map<String, dynamic>?;
+                          final description = widget.description.isNotEmpty ? widget.description : (info?['description'] as String? ?? '');
+                          return Text(description.isEmpty ? 'Sinopsis belum tersedia.' : description);
+                        }),
                         const SizedBox(height: 28),
                         Text(
                           'Daftar chapter',

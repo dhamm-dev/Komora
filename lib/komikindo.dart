@@ -1,0 +1,83 @@
+import 'dart:io';
+import 'package:html/parser.dart' as html;
+import 'cache.dart';
+
+const komikindoPrefix = 'komikindo:';
+
+class KomikIndoComic {
+  const KomikIndoComic(this.id, this.title, this.cover);
+  final String id, title, cover;
+}
+
+class KomikIndoChapter {
+  const KomikIndoChapter(this.id, this.number, this.title);
+  final String id, title;
+  final num number;
+}
+
+class KomikIndo {
+  static Uri _url(String path) {
+    final uri = Uri.https('komikindo.sh', path);
+    if (!uri.path.startsWith('/')) throw const FormatException('URL sumber tidak valid');
+    return uri;
+  }
+  static String _path(String id) {
+    if (!id.startsWith(komikindoPrefix)) throw const FormatException('ID sumber tidak valid');
+    final path = id.substring(komikindoPrefix.length);
+    if (!path.startsWith('/') || path.startsWith('//') || path.contains('..')) throw const FormatException('ID sumber tidak valid');
+    return path;
+  }
+  Future<String> _get(Uri url) async {
+    final file = await KomoraCache.instance.get(url, ttl: const Duration(minutes: 15), headers: {HttpHeaders.userAgentHeader: 'Mozilla/5.0 Komora/1.0'});
+    return file.readAsString();
+  }
+  Future<List<KomikIndoComic>> browse({String query = '', int page = 1}) async {
+    final uri = query.isEmpty ? _url(page <= 1 ? '/daftar-manga/' : '/daftar-manga/page/$page/')
+        : Uri.https('komikindo.sh', page <= 1 ? '/' : '/page/$page/', {'s': query});
+    return parseCatalog(await _get(uri));
+  }
+  static List<KomikIndoComic> parseCatalog(String body) {
+    final doc = html.parse(body);
+    final result = <KomikIndoComic>[];
+    for (final card in doc.querySelectorAll('.animposx')) {
+      final link = card.querySelector('.tt h3 a');
+      final uri = Uri.tryParse(link?.attributes['href'] ?? '');
+      final title = link?.text.trim() ?? '';
+      final img = card.querySelector('img');
+      final cover = img?.attributes['data-src'] ?? img?.attributes['src'] ?? '';
+      if (uri == null || uri.host != 'komikindo.sh' || !uri.path.startsWith('/komik/') || title.isEmpty) continue;
+      result.add(KomikIndoComic('$komikindoPrefix${uri.path}', title, cover));
+    }
+    return result;
+  }
+  Future<Map<String, dynamic>> details(String id) async {
+    final doc = html.parse(await _get(_url(_path(id))));
+    final description = doc.querySelector('#sinopsis [itemprop=description]')?.text.trim() ?? '';
+    final genres = doc.querySelectorAll('a[href*="/genres/"]').map((e) => {'name': e.text.trim()}).where((e) => e['name']!.isNotEmpty).toList();
+    return {'data': {'description': description, 'taxonomy': {'Genre': genres}}};
+  }
+  Future<List<KomikIndoChapter>> chapters(String id) async {
+    return parseChapters(await _get(_url(_path(id))));
+  }
+  static List<KomikIndoChapter> parseChapters(String body) {
+    final doc = html.parse(body);
+    final chapters = <KomikIndoChapter>[];
+    final seen = <String>{};
+    for (final link in doc.querySelectorAll('.lchx a')) {
+      final uri = Uri.tryParse(link.attributes['href'] ?? '');
+      final text = link.text.trim();
+      final match = RegExp(r'chapter\s*(\d+(?:\.\d+)?)', caseSensitive: false).firstMatch(text);
+      if (uri == null || uri.host != 'komikindo.sh' || match == null || !seen.add(uri.path)) continue;
+      chapters.add(KomikIndoChapter('$komikindoPrefix${uri.path}', num.parse(match.group(1)!), ''));
+    }
+    return chapters;
+  }
+  Future<List<Uri>> pages(String id) async {
+    return parsePages(await _get(_url(_path(id))));
+  }
+  static List<Uri> parsePages(String body) {
+    final doc = html.parse(body);
+    return doc.querySelectorAll('#chimg-auh img').map((e) => Uri.tryParse(e.attributes['data-src'] ?? e.attributes['src'] ?? ''))
+        .whereType<Uri>().where((uri) => uri.scheme == 'https' && uri.host.isNotEmpty).toList();
+  }
+}
