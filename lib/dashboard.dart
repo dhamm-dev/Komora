@@ -4,6 +4,7 @@ import 'dart:io';
 
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'chapters.dart';
 
 class Manga {
   const Manga({
@@ -201,9 +202,7 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
         const SizedBox(height: 28),
         sectionTitle(context, 'Lanjutkan membaca'),
         const SizedBox(height: 10),
-        const Text(
-          'Riwayat dan progres bacaan akan muncul di sini setelah kamu membaca.',
-        ),
+        const ReadingShelf(),
         const SizedBox(height: 28),
         sectionTitle(context, 'Sedang trending'),
         const SizedBox(height: 10),
@@ -266,7 +265,7 @@ Widget mangaList(
   final items = snapshot.data ?? [];
   if (items.isEmpty) return const Text('Belum ada komik untuk ditampilkan.');
   return SizedBox(
-    height: 265,
+    height: 315,
     child: ListView.separated(
       scrollDirection: Axis.horizontal,
       itemCount: items.length,
@@ -294,6 +293,7 @@ Widget mangaList(
                 style: const TextStyle(fontWeight: FontWeight.bold),
               ),
               if (items[i].chapter != null) Text('Chapter ${items[i].chapter}'),
+              TextButton(onPressed: () => openManga(context, items[i]), child: const Text('Baca')),
             ],
           ),
         ),
@@ -332,34 +332,31 @@ class RetryNotice extends StatelessWidget {
 }
 
 void openManga(BuildContext context, Manga item) => Navigator.of(context).push(
-  MaterialPageRoute<void>(
-    builder: (context) => Scaffold(
-      appBar: AppBar(title: Text(item.title)),
-      body: ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          SizedBox(height: 260, child: Cover(url: item.cover)),
-          const SizedBox(height: 16),
-          sectionTitle(context, item.title),
-          const SizedBox(height: 8),
-          Text(
-            item.chapter == null
-                ? 'Sumber: Shinigami'
-                : 'Sumber: Shinigami · Chapter terbaru ${item.chapter}',
-          ),
-          const SizedBox(height: 16),
-          Text(
-            item.description.isEmpty
-                ? 'Sinopsis belum tersedia.'
-                : item.description,
-          ),
-          const SizedBox(height: 20),
-          const Text('Pembaca dan daftar chapter masih disiapkan.'),
-        ],
-      ),
-    ),
-  ),
+  MaterialPageRoute<void>(builder: (_) => ChapterListPage(id: item.id, title: item.title, cover: item.cover, description: item.description)),
 );
+
+class ReadingShelf extends StatelessWidget {
+  const ReadingShelf({super.key});
+  @override Widget build(BuildContext context) => ValueListenableBuilder<int>(valueListenable: readingChanges, builder: (context, _, _) => FutureBuilder<List<ReadingRecord>>(
+    future: ReadingStore.all(), builder: (context, snapshot) {
+      if (!snapshot.hasData) return const LinearProgressIndicator();
+      final records = snapshot.data!;
+      if (records.isEmpty) return const Text('Riwayat bacaanmu akan muncul di sini.');
+      return Column(children: [for (final record in records) ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: SizedBox(width: 48, height: 68, child: Cover(url: record.cover)),
+        title: Text(record.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+        subtitle: FutureBuilder<List<ChapterData>>(
+          future: ChapterApi().list(record.id), builder: (context, chapters) {
+            if (!chapters.hasData) return Text('${record.chapterLabel} · ${chapters.hasError ? 'Progres tidak tersedia' : 'Memuat progres'}');
+            final ids = chapters.data!.map((c) => c.id).toSet();
+            final percentage = readingPercentage(record.finished, ids);
+            return Text('${record.chapterLabel} · $percentage% selesai');
+          }),
+        trailing: IconButton(tooltip: 'Lanjut membaca', icon: const Icon(Icons.play_circle_outline), onPressed: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ChapterReaderPage(record: record)))),
+      )]);
+    }));
+}
 
 class ExplorePage extends StatefulWidget {
   const ExplorePage({super.key});

@@ -11,11 +11,13 @@ class ComicReader extends StatefulWidget {
     required this.pages,
     this.initialPage = 0,
     this.onPageChanged,
+    this.onFinish,
   });
   final String title;
   final List<Uri> pages;
   final int initialPage;
   final ValueChanged<int>? onPageChanged;
+  final VoidCallback? onFinish;
 
   @override
   State<ComicReader> createState() => _ComicReaderState();
@@ -165,10 +167,10 @@ class _ComicReaderState extends State<ComicReader> {
           : SafeArea(
               child: Padding(
                 padding: const EdgeInsets.all(12),
-                child: Text(
-                  'Halaman ${current + 1} / ${pages.length}',
-                  textAlign: TextAlign.center,
-                ),
+                child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  Text('Halaman ${current + 1} / ${pages.length}'),
+                  if (widget.onFinish != null) TextButton(onPressed: widget.onFinish, child: const Text('Tandai selesai')),
+                ]),
               ),
             ),
     );
