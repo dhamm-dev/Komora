@@ -10,6 +10,7 @@ import 'chapters.dart';
 import 'updater.dart';
 import 'backup.dart';
 import 'offline.dart';
+import 'chapter_notifications.dart';
 
 class KomoraSettings extends StatefulWidget {
   const KomoraSettings({super.key, required this.prefs, required this.appearance, required this.mode, required this.onMode, required this.updates, required this.onUpdatePreferenceChanged});
@@ -28,12 +29,25 @@ class _KomoraSettingsState extends State<KomoraSettings> {
   late Future<int> cacheSize;
   late Future<String> version;
   bool working = false;
+  bool notificationWorking = false;
   @override void initState() {
     super.initState();
     cacheSize = KomoraCache.instance.size();
     version = channel.invokeMethod<String>('version').then((v) => v ?? '?').catchError((_) => '?');
   }
   void message(String text) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text))); }
+  Future<void> changeChapterNotifications(bool value) async {
+    setState(() => notificationWorking = true);
+    try {
+      final success = await setChapterNotifications(value);
+      await widget.prefs.reload();
+      if (!success) message('Izinkan notifikasi Komora di pengaturan Android.');
+    } catch (_) {
+      message('Pengaturan notifikasi tidak dapat disimpan. Coba lagi.');
+    } finally {
+      if (mounted) setState(() => notificationWorking = false);
+    }
+  }
   Future<void> clearCache() async {
     setState(() => working = true);
     try { await KomoraCache.instance.clear(); if (mounted) setState(() => cacheSize = KomoraCache.instance.size()); message('Cache berhasil dihapus.'); }
@@ -105,6 +119,14 @@ class _KomoraSettingsState extends State<KomoraSettings> {
       ]),
       SwitchListTile(title: const Text('Gerakan otomatis banner dan cover'), value: widget.prefs.getBool('motion_enabled') ?? true,
         onChanged: (value) async { await widget.prefs.setBool('motion_enabled', value); if (mounted) setState(() {}); }),
+      const SizedBox(height: 24), section(context, [
+        Text('Notifikasi', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
+        SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Chapter baru favorit'),
+          subtitle: const Text('Periksa semua favorit sekitar setiap 6 jam. Setiap chapter baru mendapat satu notifikasi.'),
+          value: widget.prefs.getBool(chapterNotificationsEnabled) ?? false,
+          onChanged: notificationWorking ? null : changeChapterNotifications),
+        if (notificationWorking) const LinearProgressIndicator(),
+      ]),
       const SizedBox(height: 24), section(context, [Text('Penyimpanan & riwayat', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
       const SizedBox(height: 12), FutureBuilder<int>(future: cacheSize, builder: (context, data) => Text(data.hasData ? 'Cache: ${(data.data! / 1000000).toStringAsFixed(1)} / 300 MB' : 'Menghitung cache...')),
       const SizedBox(height: 8), FutureBuilder<int>(future: OfflineManager.instance.size(), builder: (context, data) => Text(data.hasData ? 'Unduhan offline: ${(data.data! / 1000000).toStringAsFixed(1)} MB' : 'Menghitung unduhan...')),

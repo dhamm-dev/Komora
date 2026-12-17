@@ -7,6 +7,7 @@ import 'chapters.dart';
 import 'komikindo.dart';
 import 'cache.dart';
 import 'genres.dart';
+import 'notification_history.dart';
 
 class Manga {
   const Manga({
@@ -288,11 +289,39 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
     ), Positioned(top: 0, left: 0, right: 0, height: headerHeight, child: AnimatedContainer(key: const ValueKey('dashboard-header'),
       duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 200),
       color: colors.surface.withValues(alpha: scrolled ? .86 : 1), padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Align(alignment: Alignment.centerRight, child: TextButton(onPressed: () {
+      child: Row(children: [const NotificationHeaderButton(), const Spacer(), TextButton(onPressed: () {
         if (!scrollController.hasClients) return;
         if (MediaQuery.disableAnimationsOf(context)) { scrollController.jumpTo(0); } else { scrollController.animateTo(0, duration: const Duration(milliseconds: 500), curve: Curves.easeOutCubic); }
-      }, child: Image.asset('assets/komora-wordmark.png', width: 162, height: 42, fit: BoxFit.contain, semanticLabel: 'Komora')))))]));
+      }, child: Image.asset('assets/komora-wordmark.png', width: 162, height: 42, fit: BoxFit.contain, semanticLabel: 'Komora'))])))]));
   }
+}
+
+class NotificationHeaderButton extends StatefulWidget {
+  const NotificationHeaderButton({super.key});
+  @override State<NotificationHeaderButton> createState() => _NotificationHeaderButtonState();
+}
+
+class _NotificationHeaderButtonState extends State<NotificationHeaderButton> with WidgetsBindingObserver {
+  @override void initState() { super.initState(); WidgetsBinding.instance.addObserver(this); }
+  @override void dispose() { WidgetsBinding.instance.removeObserver(this); super.dispose(); }
+  @override void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) setState(() {});
+  }
+  @override Widget build(BuildContext context) => ValueListenableBuilder<int>(
+    valueListenable: notificationHistoryChanges,
+    builder: (context, _, _) => FutureBuilder<List<ChapterNotification>>(
+      future: NotificationHistory.all(),
+      builder: (context, snapshot) => IconButton(
+        tooltip: 'Notifikasi',
+        icon: Badge(isLabelVisible: snapshot.data?.any((entry) => !entry.read) ?? false,
+          child: const Icon(Icons.notifications_outlined)),
+        onPressed: () async {
+          await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const NotificationHistoryPage()));
+          if (mounted) setState(() {});
+        },
+      ),
+    ),
+  );
 }
 
 class BannerIndicators extends StatelessWidget {
@@ -327,44 +356,48 @@ Widget mangaList(
   if (snapshot.hasError) return RetryNotice(onRetry: retry);
   final items = snapshot.data ?? [];
   if (items.isEmpty) return const Text('Belum ada komik untuk ditampilkan.');
+  final scale = MediaQuery.textScalerOf(context);
+  final titleHeight = scale.scale(14) * 1.35 * 2;
+  final chapterHeight = scale.scale(12) * 1.4;
   return SizedBox(
-    height: 340 + (MediaQuery.textScalerOf(context).scale(1.0) > 1 ? (MediaQuery.textScalerOf(context).scale(1.0) - 1) * 120 : 0),
+    height: 175 + 8 + titleHeight + 4 + chapterHeight + 10,
     child: ListView.separated(
       scrollDirection: Axis.horizontal,
       itemCount: items.length,
       separatorBuilder: (_, _) => const SizedBox(width: 12),
       itemBuilder: (context, i) => SizedBox(
         width: 140,
-        child: Material(color: Theme.of(context).colorScheme.surfaceContainerHigh, borderRadius: BorderRadius.circular(14), child: InkWell(
+        child: Material(color: Theme.of(context).colorScheme.surfaceContainerHigh, borderRadius: BorderRadius.circular(14), clipBehavior: Clip.antiAlias, child: InkWell(
           onTap: () => openManga(context, items[i]),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: SizedBox(
+              SizedBox(
                   height: 175,
                   width: 140,
                   child: Stack(fit: StackFit.expand, children: [Cover(url: items[i].cover),
                     if (!latestUpdates) Positioned(top: 5, right: 5, child: SourceBadge(source: items[i].source)),
                     if (latestUpdates && items[i].chapter != null) Positioned(top: 5, right: 5, child: _Badge(text: '🔥 Ch. ${items[i].chapter}', color: const Color(0xffa72822))),
-                    if (latestUpdates && (items[i].rating ?? 0) > 0) Positioned(top: 5, left: 5, child: _Badge(text: '★ ${items[i].rating}', color: const Color(0xdd1f1b19))),
-                  ]),
+                     if (latestUpdates && (items[i].rating ?? 0) > 0) Positioned(top: 5, left: 5, child: _Badge(text: '★ ${items[i].rating}', color: const Color(0xdd1f1b19))),
+                     if (items[i].status == 1 || items[i].status == 2)
+                       Positioned(bottom: 6, left: 6, child: _Badge(
+                         text: items[i].status == 1 ? 'Ongoing' : 'Complete',
+                         color: items[i].status == 1 ? const Color(0xe622694c) : const Color(0xe6315681))),
+                   ]),
                 ),
-              ),
               const SizedBox(height: 8),
-              Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(
+              Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              SizedBox(height: titleHeight, child: Text(
                 items[i].title,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.bold),
-              ),
-              if (items[i].chapter != null) Text('Chapter ${items[i].chapter}'),
-              if (items[i].status == 1 || items[i].status == 2) Text(items[i].status == 1 ? 'Ongoing' : 'Complete'),
-              const Spacer(),
-              TextButton(onPressed: () => openManga(context, items[i]), child: const Text('Baca')),
-              ]))),
+                style: const TextStyle(fontSize: 14, height: 1.3, fontWeight: FontWeight.bold),
+              )),
+              const SizedBox(height: 4),
+              SizedBox(height: chapterHeight, child: items[i].chapter == null ? null : Text('Chapter ${items[i].chapter}',
+                maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12, height: 1.3, color: Theme.of(context).colorScheme.onSurfaceVariant))),
+              ])),
             ],
           ),
         )),
@@ -423,29 +456,65 @@ class ReadingShelf extends StatelessWidget {
       if (!snapshot.hasData) return const LinearProgressIndicator();
       final records = snapshot.data!;
       if (records.isEmpty) return const Text('Riwayat bacaanmu akan muncul di sini.');
-      return SizedBox(height: 290, child: ListView.separated(scrollDirection: Axis.horizontal,
+      final textScale = MediaQuery.textScalerOf(context);
+      final titleHeight = textScale.scale(14) * 1.35 * 2;
+      final chapterHeight = textScale.scale(13) * 1.4;
+      final progressHeight = textScale.scale(12) * 1.4;
+      return SizedBox(height: 172 + 8 + titleHeight + 4 + chapterHeight + 8 + 5 + 4 + progressHeight + 12, child: ListView.separated(scrollDirection: Axis.horizontal,
         itemCount: records.length, separatorBuilder: (_, _) => const SizedBox(width: 12),
         itemBuilder: (context, i) {
           final record = records[i];
-          return SizedBox(width: 150, child: InkWell(
-            borderRadius: BorderRadius.circular(14),
-            onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ChapterReaderPage(record: record))),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              ClipRRect(borderRadius: BorderRadius.circular(14), child: SizedBox(width: 150, height: 172,
-                child: Stack(fit: StackFit.expand, children: [Cover(url: record.cover),
-                  Positioned(top: 6, right: 6, child: SourceBadge(source: record.id.startsWith(komikindoPrefix) ? 'KomikIndo' : 'Shinigami')),
-                  const Align(alignment: Alignment.bottomRight, child: Padding(padding: EdgeInsets.all(8), child: Icon(Icons.play_circle_fill, color: Colors.white, size: 36)))]))),
-              const SizedBox(height: 7), Text(record.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.bold)),
-              Text(record.chapterLabel, maxLines: 1, overflow: TextOverflow.ellipsis),
-              FutureBuilder<List<ChapterData>>(future: ChapterApi().list(record.id), builder: (context, chapters) {
-                if (!chapters.hasData) return Text(chapters.hasError ? 'Progres tidak tersedia' : 'Memuat progres', style: Theme.of(context).textTheme.bodySmall);
-                final percentage = readingPercentage(record.finished, chapters.data!.map((c) => c.id).toSet());
-                return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  LinearProgressIndicator(value: percentage / 100), Text('$percentage% selesai', style: Theme.of(context).textTheme.bodySmall)]);
-              }),
-            ])));
+          return ReadingShelfCard(record: record, chapters: ChapterApi().list(record.id));
         }));
     }));
+}
+
+class ReadingShelfCard extends StatelessWidget {
+  const ReadingShelfCard({super.key, required this.record, required this.chapters});
+  final ReadingRecord record;
+  final Future<List<ChapterData>> chapters;
+
+  @override Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final scale = MediaQuery.textScalerOf(context);
+    final titleHeight = scale.scale(14) * 1.35 * 2;
+    final chapterHeight = scale.scale(13) * 1.4;
+    final progressHeight = scale.scale(12) * 1.4;
+    return SizedBox(width: 150, child: Material(
+      color: colors.surfaceContainerHigh, borderRadius: BorderRadius.circular(14), clipBehavior: Clip.antiAlias,
+      child: InkWell(onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ChapterReaderPage(record: record))),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SizedBox(width: 150, height: 172, child: Stack(fit: StackFit.expand, children: [
+            Cover(url: record.cover),
+            Positioned(top: 6, right: 6, child: SourceBadge(source: record.id.startsWith(komikindoPrefix) ? 'KomikIndo' : 'Shinigami')),
+            Positioned(bottom: 8, right: 8, child: Container(padding: const EdgeInsets.all(5),
+              decoration: const BoxDecoration(color: Color(0xcc211b19), shape: BoxShape.circle),
+              child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 22))),
+          ])),
+          const SizedBox(height: 8),
+          Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            SizedBox(height: titleHeight, child: Text(record.title, maxLines: 2, overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 14, height: 1.3, fontWeight: FontWeight.bold))),
+            const SizedBox(height: 4),
+            SizedBox(height: chapterHeight, child: Text(record.chapterLabel, maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 13, height: 1.3, color: colors.onSurfaceVariant))),
+            const SizedBox(height: 8),
+            FutureBuilder<List<ChapterData>>(future: chapters, builder: (context, snapshot) {
+              final percentage = snapshot.hasData ? readingPercentage(record.finished, snapshot.data!.map((c) => c.id).toSet()) : null;
+              final label = percentage == null ? (snapshot.hasError ? 'Progres tidak tersedia' : 'Memuat progres') : '$percentage% selesai';
+              return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                ClipRRect(borderRadius: BorderRadius.circular(8), child: LinearProgressIndicator(
+                  value: (percentage ?? 0) / 100, minHeight: 5, backgroundColor: colors.surfaceContainerHighest, color: colors.primary)),
+                const SizedBox(height: 4),
+                SizedBox(height: progressHeight, child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, height: 1.3, color: colors.onSurfaceVariant))),
+              ]);
+            }),
+          ])),
+        ]),
+      ),
+    ));
+  }
 }
 
 class ExplorePage extends StatefulWidget {

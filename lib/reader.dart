@@ -16,13 +16,13 @@ class ReaderChapter {
 class ComicReader extends StatefulWidget {
   const ComicReader({super.key, required this.title, required this.pages,
     this.chapterId = '', this.initialPage = 0, this.onPageChanged, this.onFinish,
-    this.onPreviousChapter, this.onNextChapter, this.loadNextChapter,
+    this.onPreviousChapter, this.onNextChapter, this.loadNextChapter, this.onOpenComic,
     this.onChapterPosition, this.onChapterFinished, this.onChapterProgress, this.pageBuilder});
   final String title, chapterId;
   final List<Uri> pages;
   final int initialPage;
   final ValueChanged<int>? onPageChanged;
-  final VoidCallback? onFinish, onPreviousChapter, onNextChapter;
+  final VoidCallback? onFinish, onPreviousChapter, onNextChapter, onOpenComic;
   final Future<ReaderChapter?> Function(String chapterId)? loadNextChapter;
   final void Function(ReaderChapter chapter, int page)? onChapterPosition;
   final void Function(ReaderChapter chapter)? onChapterFinished;
@@ -183,7 +183,7 @@ class _ComicReaderState extends State<ComicReader> {
         child: Padding(padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8), child: Text(notice!, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18)))))),
       if (controls) SafeArea(child: Align(alignment: Alignment.topCenter, child: Padding(padding: const EdgeInsets.all(12),
         child: Material(color: const Color(0xe6211c1a), borderRadius: BorderRadius.circular(18), child: Row(children: [
-          IconButton(onPressed: () => Navigator.of(context).maybePop(), tooltip: 'Kembali', icon: const Icon(Icons.arrow_back, color: Colors.white)),
+          IconButton(onPressed: widget.onOpenComic ?? () => Navigator.of(context).maybePop(), tooltip: 'Detail komik', icon: const Icon(Icons.arrow_back, color: Colors.white)),
           Expanded(child: Text(segment.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold))),
           PopupMenuButton<ReadingDirection>(tooltip: 'Mode baca', iconColor: Colors.white, initialValue: direction, onSelected: changeDirection, itemBuilder: (_) => const [
             PopupMenuItem(value: ReadingDirection.vertical, child: Text('Gulir vertikal')),

@@ -12,6 +12,7 @@ import 'komikindo.dart';
 import 'cache.dart';
 import 'genres.dart';
 import 'offline.dart';
+import 'chapter_notifications.dart';
 
 final readingChanges = ValueNotifier<int>(0);
 final favoriteChanges = ValueNotifier<int>(0);
@@ -57,10 +58,12 @@ class FavoriteStore {
     list.removeWhere((item) => item.id == comic.id);
     if (favorite) list.insert(0, comic);
     final prefs = await SharedPreferences.getInstance();
+    if (!favorite) await prefs.remove(chapterBaselineKey(comic.id));
     await prefs.setString(
       key,
       jsonEncode(list.map((e) => e.toJson()).toList()),
     );
+    if (favorite) unawaited(primeFavoriteChapterBaseline(comic));
     favoriteChanges.value++;
   }
 }
@@ -873,7 +876,7 @@ class _ChapterListPageState extends State<ChapterListPage> {
     await Navigator.push(
       context,
       MaterialPageRoute<void>(
-        builder: (_) => ChapterReaderPage(record: record),
+        builder: (_) => ChapterReaderPage(record: record, openedFromDetails: true),
       ),
     );
     if (mounted) setState(() {});
@@ -1383,8 +1386,9 @@ class ChapterTile extends StatelessWidget {
 }
 
 class ChapterReaderPage extends StatefulWidget {
-  const ChapterReaderPage({super.key, required this.record});
+  const ChapterReaderPage({super.key, required this.record, this.openedFromDetails = false});
   final ReadingRecord record;
+  final bool openedFromDetails;
   @override
   State<ChapterReaderPage> createState() => _ChapterReaderPageState();
 }
@@ -1398,6 +1402,15 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
   int readerGeneration = 0;
   bool chapterListFailed = false;
   Timer? progressSaveTimer;
+  void openComicDetails() {
+    if (widget.openedFromDetails) {
+      Navigator.of(context).pop();
+    } else {
+      Navigator.of(context).pushReplacement(MaterialPageRoute<void>(builder: (_) => ChapterListPage(
+        id: record.id, title: record.title, cover: record.cover, description: '',
+      )));
+    }
+  }
   @override
   void initState() {
     super.initState();
@@ -1465,13 +1478,13 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
     builder: (context, snapshot) {
       if (snapshot.connectionState != ConnectionState.done) {
         return Scaffold(
-          appBar: AppBar(title: Text(record.chapterLabel)),
+          appBar: AppBar(leading: IconButton(onPressed: openComicDetails, tooltip: 'Detail komik', icon: const Icon(Icons.arrow_back)), title: Text(record.chapterLabel)),
           body: const Center(child: CircularProgressIndicator()),
         );
       }
       if (snapshot.hasError) {
         return Scaffold(
-          appBar: AppBar(title: Text(record.chapterLabel)),
+          appBar: AppBar(leading: IconButton(onPressed: openComicDetails, tooltip: 'Detail komik', icon: const Icon(Icons.arrow_back)), title: Text(record.chapterLabel)),
           body: Center(
             child: TextButton(
               onPressed: () =>
@@ -1490,6 +1503,7 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
         chapterId: record.chapterId,
         pages: snapshot.data ?? [],
         initialPage: page,
+        onOpenComic: openComicDetails,
         onChapterPosition: (chapter, value) {
           page = value;
           record = ReadingRecord(

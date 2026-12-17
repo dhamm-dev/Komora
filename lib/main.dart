@@ -10,10 +10,12 @@ import 'appearance.dart';
 import 'settings_screen.dart';
 import 'genres.dart';
 import 'liquid_nav.dart';
+import 'chapter_notifications.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final prefs = await SharedPreferences.getInstance();
+  await initializeChapterNotifications();
   runApp(Komora(prefs: prefs));
 }
 
@@ -83,6 +85,7 @@ class _KomoraState extends State<Komora> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: notificationNavigatorKey,
       title: 'Komora',
       scaffoldMessengerKey: messengerKey,
       debugShowCheckedModeBanner: false,

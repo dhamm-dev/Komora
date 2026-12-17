@@ -42,9 +42,52 @@ void main() {
     expect(find.text('🔥 Ch. 8'), findsOneWidget); expect(find.text('★ 7'), findsOneWidget);
     expect(find.text('Ongoing'), findsOneWidget); expect(find.text('Complete'), findsOneWidget);
     expect(find.byType(SourceBadge), findsNothing);
-    final buttons = find.text('Baca');
-    expect(tester.getTopLeft(buttons.at(0)).dy, tester.getTopLeft(buttons.at(1)).dy);
+    expect(find.text('Baca'), findsNothing);
+    expect(tester.getTopLeft(find.text('Chapter 8')).dy, tester.getTopLeft(find.text('Chapter 9')).dy);
+    expect(tester.getTopLeft(find.text('Ongoing')).dy, tester.getTopLeft(find.text('Complete')).dy);
   });
+  for (final textScale in [1.0, 1.6, 2.0]) {
+    testWidgets('kartu komik rapi pada skala teks $textScale', (tester) async {
+      tester.view.physicalSize = const Size(320, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      const items = [
+        Manga(id: 'a', title: 'Pendek', cover: '', banner: '', description: '', chapter: 8, status: 1),
+        Manga(id: 'b', title: 'Judul komik yang panjang dan terpotong', cover: '', banner: '', description: '', chapter: 9, status: 2),
+      ];
+      await tester.pumpWidget(MaterialApp(home: MediaQuery(data: MediaQueryData(size: const Size(320, 900), textScaler: TextScaler.linear(textScale)),
+        child: Scaffold(body: Builder(builder: (context) => mangaList(context, const AsyncSnapshot.withData(ConnectionState.done, items), () {}))))));
+      await tester.pump();
+      expect(tester.getTopLeft(find.text('Chapter 8')).dy, tester.getTopLeft(find.text('Chapter 9')).dy);
+      expect(tester.getTopLeft(find.text('Ongoing')).dy, tester.getTopLeft(find.text('Complete')).dy);
+      expect(tester.takeException(), isNull);
+    });
+    testWidgets('progress sejajar pada skala teks $textScale', (tester) async {
+      tester.view.physicalSize = const Size(320, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final records = [
+        ReadingRecord(id: 'a', title: 'Judul Pendek', cover: '', chapterId: '1', chapterLabel: 'Chapter 1', page: 0, finished: {'1'}),
+        ReadingRecord(id: 'b', title: 'Judul sangat panjang hingga perlu dua baris', cover: '', chapterId: '2', chapterLabel: 'Chapter 2', page: 0, finished: {}),
+      ];
+      final scale = TextScaler.linear(textScale);
+      final height = 172 + 8 + scale.scale(14) * 1.35 * 2 + 4 + scale.scale(13) * 1.4 + 8 + 5 + 4 + scale.scale(12) * 1.4 + 12;
+      await tester.pumpWidget(MaterialApp(home: MediaQuery(data: MediaQueryData(size: const Size(320, 900), textScaler: scale), child: Scaffold(
+        body: SizedBox(height: height, child: Row(children: [
+          for (final record in records) ...[
+            ReadingShelfCard(record: record, chapters: Future.value([const ChapterData('1', 1, ''), const ChapterData('2', 2, '')])),
+            if (record == records.first) const SizedBox(width: 12),
+          ],
+        ])),
+      ))));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(find.text('Chapter 1')).dy, tester.getTopLeft(find.text('Chapter 2')).dy);
+      expect(tester.getTopLeft(find.text('50% selesai')).dy, tester.getTopLeft(find.text('0% selesai')).dy);
+      expect(tester.takeException(), isNull);
+    });
+  }
   testWidgets('banner maksimal lima titik dan mengikuti halaman keenam', (tester) async {
     await tester.pumpWidget(const MaterialApp(home: Scaffold(body: BannerIndicators(count: 10, active: 5))));
     expect(find.byType(AnimatedContainer), findsNWidgets(5));

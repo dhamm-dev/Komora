@@ -4,6 +4,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:komora/reader.dart';
 
 void main() {
+  testWidgets('panah reader membuka detail komik', (tester) async {
+    var opened = false;
+    await tester.pumpWidget(MaterialApp(home: ComicReader(
+      title: 'Chapter 1', pages: const [], onOpenComic: () => opened = true,
+    )));
+    await tester.tap(find.text('Tidak ada halaman untuk chapter ini.'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Detail komik'));
+    expect(opened, isTrue);
+  });
   testWidgets('chapter kosong dan pilihan mode baca', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
