@@ -13,7 +13,7 @@ class LiquidNavigation extends StatelessWidget {
     final duration = MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 320);
     return Padding(padding: const EdgeInsets.fromLTRB(12, 0, 12, 10), child: ClipRRect(borderRadius: BorderRadius.circular(26),
       child: BackdropFilter(filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14), child: Container(height: 72,
-        decoration: BoxDecoration(color: colors.surfaceContainerHigh.withValues(alpha: .88), borderRadius: BorderRadius.circular(26),
+        decoration: BoxDecoration(color: colors.surfaceContainerHigh.withValues(alpha: .70), borderRadius: BorderRadius.circular(26),
           border: Border.all(color: colors.outlineVariant)),
         child: LayoutBuilder(builder: (context, constraints) {
           final width = constraints.maxWidth / labels.length;

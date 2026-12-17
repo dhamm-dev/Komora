@@ -6,6 +6,11 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+dependencies {
+    implementation("androidx.work:work-runtime-ktx:2.10.2")
+    implementation("org.jsoup:jsoup:1.21.2")
+}
+
 android {
     namespace = "dev.dhamm.komora"
     compileSdk = flutter.compileSdkVersion

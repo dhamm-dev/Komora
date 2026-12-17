@@ -10,6 +10,9 @@ import 'appearance.dart';
 import 'settings_screen.dart';
 import 'genres.dart';
 import 'liquid_nav.dart';
+import 'dart:convert';
+import 'package:flutter/services.dart';
+import 'intro.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -29,6 +32,7 @@ class _KomoraState extends State<Komora> with WidgetsBindingObserver {
   int page = 0;
   final updates = UpdateService();
   final messengerKey = GlobalKey<ScaffoldMessengerState>();
+  final navigatorKey = GlobalKey<NavigatorState>();
   late Appearance appearance;
   Timer? updateTimer;
   String? lastUpdateNotice;
@@ -36,6 +40,8 @@ class _KomoraState extends State<Komora> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     exploreNavigationRequests.addListener(openExplore);
+    favoriteChanges.addListener(syncFavorites);
+    syncFavorites();
     WidgetsBinding.instance.addObserver(this);
     updateTimer = Timer.periodic(const Duration(minutes: 15), (_) {
       if (widget.prefs.getBool('auto_update_download') ?? false) checkUpdates();
@@ -47,13 +53,26 @@ class _KomoraState extends State<Komora> with WidgetsBindingObserver {
     );
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await checkUpdates();
+      await openPendingComic();
     });
   }
 
   void refreshAppearance() { if (mounted) setState(() {}); }
   void openExplore() { if (mounted) setState(() => page = 1); }
-  @override void dispose() { exploreNavigationRequests.removeListener(openExplore); updateTimer?.cancel(); WidgetsBinding.instance.removeObserver(this); appearance.removeListener(refreshAppearance); appearance.dispose(); super.dispose(); }
-  @override void didChangeAppLifecycleState(AppLifecycleState state) { if (state == AppLifecycleState.resumed) checkUpdates(); }
+  Future<void> syncFavorites() async {
+    try { final items = await FavoriteStore.all(); await const MethodChannel('dev.dhamm.komora/updates').invokeMethod<void>('syncFavorites', {'favorites': jsonEncode(items.map((e) => e.toJson()).toList())}); } catch (_) { }
+  }
+  @override void dispose() { favoriteChanges.removeListener(syncFavorites); exploreNavigationRequests.removeListener(openExplore); updateTimer?.cancel(); WidgetsBinding.instance.removeObserver(this); appearance.removeListener(refreshAppearance); appearance.dispose(); super.dispose(); }
+  @override void didChangeAppLifecycleState(AppLifecycleState state) { if (state == AppLifecycleState.resumed) { checkUpdates(); openPendingComic(); } }
+  Future<void> openPendingComic() async {
+    try {
+      final id = await const MethodChannel('dev.dhamm.komora/updates').invokeMethod<String>('pendingComic');
+      if (id == null || !mounted) return;
+      final favorites = await FavoriteStore.all();
+      final item = favorites.where((e) => e.id == id).firstOrNull;
+      if (item != null && mounted) navigatorKey.currentState?.push(MaterialPageRoute<void>(builder: (_) => ChapterListPage(id: item.id, title: item.title, cover: item.cover, description: item.description)));
+    } catch (_) { }
+  }
   Future<void> checkUpdates() async {
     if (updates.busy) return;
     await updates.check();
@@ -85,13 +104,15 @@ class _KomoraState extends State<Komora> with WidgetsBindingObserver {
     return MaterialApp(
       title: 'Komora',
       scaffoldMessengerKey: messengerKey,
+      navigatorKey: navigatorKey,
       debugShowCheckedModeBanner: false,
       theme: appearance.theme(Brightness.light),
       darkTheme: appearance.theme(Brightness.dark),
       themeMode: appearance.background == BackgroundStyle.defaults ? mode : ThemeMode.dark,
-      home: Builder(builder: (context) {
+      home: KomoraIntro(child: Builder(builder: (context) {
         final colors = Theme.of(context).colorScheme;
         return Scaffold(
+        extendBody: true,
         body: DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
           colors: appearance.background == BackgroundStyle.oled ? [colors.surface, colors.surface] : [colors.primaryContainer.withValues(alpha: .38), colors.surface], stops: const [0, .55])), child: SafeArea(
           child: AnimatedSwitcher(
@@ -99,7 +120,7 @@ class _KomoraState extends State<Komora> with WidgetsBindingObserver {
                 ? Duration.zero
                 : const Duration(milliseconds: 220),
             child: switch (page) {
-              0 => KomoraDashboard(onSearch: () => setState(() => page = 1)),
+              0 => KomoraDashboard(onSearch: () => setState(() => page = 1), motionEnabled: () => widget.prefs.getBool('motion_enabled') ?? true),
               1 => const ExplorePage(),
               2 => const FavoritesPage(),
               _ => KomoraSettings(prefs: widget.prefs, appearance: appearance, mode: mode, onMode: setMode, updates: updates, onUpdatePreferenceChanged: checkUpdates),
@@ -108,7 +129,7 @@ class _KomoraState extends State<Komora> with WidgetsBindingObserver {
         )),
         bottomNavigationBar: LiquidNavigation(selected: page, onSelected: (value) => setState(() => page = value)),
       );
-      }),
+      })),
     );
   }
 }

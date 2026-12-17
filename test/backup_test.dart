@@ -25,6 +25,17 @@ void main() {
     expect(restored.single.page, 4);
     expect(restored.single.finished, {'ch'});
   });
+  test('backup baru menyimpan favorit dan backup lama tidak menggantinya', () async {
+    SharedPreferences.setMockInitialValues({});
+    const favorite = FavoriteComic(id: 'a', title: 'Judul', cover: '', description: '');
+    await FavoriteStore.set(favorite, true);
+    final old = ReadingBackup.encode([record('a', 1)]);
+    expect(ReadingBackup.decodeFavorites(old), isNull);
+    final updated = ReadingBackup.encode([record('a', 1)], favorites: await FavoriteStore.all());
+    expect(ReadingBackup.decodeFavorites(updated)!.single.id, 'a');
+    await FavoriteStore.restore([const FavoriteComic(id: 'b', title: 'Baru', cover: '', description: '')], replace: false);
+    expect((await FavoriteStore.all()).map((f) => f.id), ['b', 'a']);
+  });
   test('data salah dan ID duplikat ditolak sebelum pemulihan', () {
     expect(
       () => ReadingBackup.decode(
@@ -38,6 +49,11 @@ void main() {
       ),
       throwsFormatException,
     );
+  });
+  test('progress per chapter disimpan dalam backup', () {
+    final r = record('komik', 3);
+    r.chapterProgress['ch'] = 42;
+    expect(ReadingBackup.decode(ReadingBackup.encode([r])).single.chapterProgress['ch'], 42);
   });
   test('gabungkan dan ganti riwayat sesuai pilihan', () async {
     SharedPreferences.setMockInitialValues({});

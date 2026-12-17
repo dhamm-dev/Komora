@@ -44,7 +44,7 @@ class _KomoraSettingsState extends State<KomoraSettings> {
     setState(() => working = true);
     try {
       final records = await ReadingStore.all();
-      final bytes = ReadingBackup.encode(records);
+      final bytes = ReadingBackup.encode(records, favorites: await FavoriteStore.all());
       final path = await FilePicker.platform.saveFile(dialogTitle: 'Simpan backup riwayat', fileName: 'komora-riwayat.json', bytes: bytes, type: FileType.custom, allowedExtensions: ['json']);
       if (path != null) message('Backup riwayat berhasil disimpan.');
     } catch (_) { message('Backup riwayat gagal disimpan.'); }
@@ -60,14 +60,17 @@ class _KomoraSettingsState extends State<KomoraSettings> {
       final bytes = file.bytes ?? (file.path != null ? await File(file.path!).readAsBytes() : null);
       if (bytes == null || bytes.length > 5 * 1024 * 1024) throw const FormatException('Backup tidak tersedia');
       final records = ReadingBackup.decode(bytes);
+      final favorites = ReadingBackup.decodeFavorites(bytes);
       if (!mounted) return;
       final replace = await showDialog<bool>(context: context, builder: (context) => AlertDialog(title: const Text('Pulihkan riwayat'),
-        content: Text('${records.length} judul ditemukan. Gabungkan akan memakai data backup jika judul sama.'),
+        content: Text('${records.length} riwayat dan ${favorites?.length ?? 0} favorit ditemukan. Gabungkan akan memakai data backup jika judul sama.'),
         actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Batal')),
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Gabungkan')),
           FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Ganti riwayat'))]));
       if (replace == null) return;
-      await ReadingStore.restore(records, replace: replace); message('Riwayat berhasil dipulihkan.');
+      await ReadingStore.restore(records, replace: replace);
+      if (favorites != null) await FavoriteStore.restore(favorites, replace: replace);
+      message('Backup berhasil dipulihkan.');
     } catch (_) { message('Backup tidak valid atau gagal dibaca. Riwayat tidak diubah.'); }
     finally { if (mounted) setState(() => working = false); }
   }
@@ -103,6 +106,8 @@ class _KomoraSettingsState extends State<KomoraSettings> {
         for (final item in [(ThemeMode.system, 'Ikuti sistem'), (ThemeMode.light, 'Terang'), (ThemeMode.dark, 'Gelap')]) RadioListTile<ThemeMode>(value: item.$1, title: Text(item.$2)),
       ])),
       ]),
+      SwitchListTile(title: const Text('Gerakan otomatis'), value: widget.prefs.getBool('motion_enabled') ?? true,
+        onChanged: (value) async { await widget.prefs.setBool('motion_enabled', value); if (mounted) setState(() {}); }),
       const SizedBox(height: 24), section(context, [Text('Penyimpanan & riwayat', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
       const SizedBox(height: 12), FutureBuilder<int>(future: cacheSize, builder: (context, data) => Text(data.hasData ? 'Cache: ${(data.data! / 1000000).toStringAsFixed(1)} / 300 MB' : 'Menghitung cache...')),
       const SizedBox(height: 8), FutureBuilder<int>(future: OfflineManager.instance.size(), builder: (context, data) => Text(data.hasData ? 'Unduhan offline: ${(data.data! / 1000000).toStringAsFixed(1)} MB' : 'Menghitung unduhan...')),

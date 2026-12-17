@@ -19,6 +19,10 @@ void main() {
     await tester.tap(find.text('Chapter 2'));
     expect(opened, isTrue);
   });
+  testWidgets('chapter yang dibuka menampilkan progres walau belum selesai', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: ChapterTile(chapter: const ChapterData('1', 1, ''), finished: false, progress: 10, onTap: () {}))));
+    expect(find.text('Sedang dibaca · 10%'), findsOneWidget);
+  });
   testWidgets('sinopsis dapat dibuka dan ditutup', (tester) async {
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(child: SizedBox(width: 150, child: ExpandableSynopsis(text: List.filled(15, 'Cerita panjang').join(' ')))))));
     expect(find.text('Baca selengkapnya'), findsOneWidget);

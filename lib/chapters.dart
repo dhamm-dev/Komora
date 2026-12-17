@@ -11,6 +11,7 @@ import 'komikindo.dart';
 import 'cache.dart';
 import 'genres.dart';
 import 'offline.dart';
+import 'dashboard.dart' show Manga, openManga, Cover;
 
 final readingChanges = ValueNotifier<int>(0);
 final favoriteChanges = ValueNotifier<int>(0);
@@ -62,6 +63,13 @@ class FavoriteStore {
     );
     favoriteChanges.value++;
   }
+  static Future<void> restore(List<FavoriteComic> imported, {required bool replace}) async {
+    final current = replace ? <FavoriteComic>[] : await all();
+    final ids = imported.map((e) => e.id).toSet();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(key, jsonEncode([...imported, ...current.where((e) => !ids.contains(e.id))].map((e) => e.toJson()).toList()));
+    favoriteChanges.value++;
+  }
 }
 
 class FavoritesPage extends StatefulWidget {
@@ -92,6 +100,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
       chapterLabel: item.chapterLabel,
       page: previous?.chapterId == item.chapterId ? previous!.page : 0,
       finished: previous?.finished ?? <String>{},
+      chapterProgress: {...?previous?.chapterProgress, item.chapterId: previous?.chapterProgress[item.chapterId] ?? 0},
     );
     await ReadingStore.save(record);
     if (mounted) {
@@ -241,7 +250,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
                       query.isNotEmpty
                           ? 'Tidak ada judul yang cocok.'
                           : [
-                              'Belum ada favorit. Simpan komik yang kamu suka.',
+                              'Simpan komik favoritmu di Pustaka, biar nggak ketinggalan chapter baru.',
                               'Riwayat bacaanmu akan muncul di sini.',
                               'Belum ada chapter yang diunduh.',
                             ][tab],
@@ -467,7 +476,7 @@ class FloatingCover extends StatefulWidget {
 class _FloatingCoverState extends State<FloatingCover>
     with SingleTickerProviderStateMixin {
   late final AnimationController motion;
-  bool paused = false;
+  bool motionEnabled = true;
   @override
   void initState() {
     super.initState();
@@ -475,6 +484,9 @@ class _FloatingCoverState extends State<FloatingCover>
       vsync: this,
       duration: const Duration(seconds: 4),
     );
+    SharedPreferences.getInstance().then((prefs) {
+      if (mounted) { motionEnabled = prefs.getBool('motion_enabled') ?? true; syncMotion(); }
+    });
   }
 
   @override
@@ -484,7 +496,7 @@ class _FloatingCoverState extends State<FloatingCover>
   }
 
   void syncMotion() {
-    if (MediaQuery.disableAnimationsOf(context) || paused) {
+    if (MediaQuery.disableAnimationsOf(context) || !motionEnabled) {
       motion.stop();
     } else if (!motion.isAnimating) {
       motion.repeat();
@@ -514,16 +526,6 @@ class _FloatingCoverState extends State<FloatingCover>
             child: ComicCover(url: widget.url),
           ),
         ),
-      ),
-      IconButton(
-        tooltip: paused ? 'Putar animasi cover' : 'Jeda animasi cover',
-        onPressed: MediaQuery.disableAnimationsOf(context)
-            ? null
-            : () {
-                setState(() => paused = !paused);
-                syncMotion();
-              },
-        icon: Icon(paused ? Icons.play_arrow : Icons.pause, size: 18),
       ),
     ],
   );
@@ -598,10 +600,12 @@ class ReadingRecord {
     required this.chapterLabel,
     required this.page,
     required this.finished,
-  });
+    Map<String, int>? chapterProgress,
+  }) : chapterProgress = chapterProgress ?? {};
   final String id, title, cover, chapterId, chapterLabel;
   final int page;
   final Set<String> finished;
+  final Map<String, int> chapterProgress;
   factory ReadingRecord.fromJson(Map<String, dynamic> m) => ReadingRecord(
     id: m['id'] as String,
     title: m['title'] as String,
@@ -612,6 +616,7 @@ class ReadingRecord {
     finished: (m['finished'] as List<dynamic>? ?? [])
         .whereType<String>()
         .toSet(),
+    chapterProgress: (m['chapterProgress'] is Map ? (m['chapterProgress'] as Map).map((key, value) => MapEntry(key.toString(), value is int ? value.clamp(0, 100) : 0)) : <String, int>{}),
   );
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -621,6 +626,7 @@ class ReadingRecord {
     'chapterLabel': chapterLabel,
     'page': page,
     'finished': finished.toList(),
+    'chapterProgress': chapterProgress,
   };
 }
 
@@ -765,6 +771,7 @@ class _ChapterListPageState extends State<ChapterListPage> {
   final api = ChapterApi();
   late Future<List<ChapterData>> chapters;
   late Future<Map<String, dynamic>> details;
+  late Future<List<Manga>> similar;
   bool favorite = false;
   bool favoriteBusy = true;
   @override
@@ -776,6 +783,7 @@ class _ChapterListPageState extends State<ChapterListPage> {
                 ? KomikIndo().details(widget.id)
                 : api.request('/v1/manga/detail/${widget.id}'))
             .catchError((_) => <String, dynamic>{});
+    similar = loadSimilar();
     FavoriteStore.all().then((items) {
       if (mounted) {
         setState(() {
@@ -784,6 +792,18 @@ class _ChapterListPageState extends State<ChapterListPage> {
         });
       }
     });
+  }
+
+  Future<List<Manga>> loadSimilar() async {
+    try {
+      if (widget.id.startsWith(komikindoPrefix)) {
+        return (await KomikIndo().similar(widget.id)).map(Manga.fromKomikIndo).where((item) => item.id != widget.id).take(10).toList();
+      }
+      final response = await api.request('/v1/manga/${widget.id}/similar');
+      final data = response['data'] as Map<String, dynamic>?;
+      return (data?['mangas'] as List<dynamic>? ?? []).whereType<Map<String, dynamic>>()
+          .map(Manga.fromJson).where((item) => item.id.isNotEmpty && item.id != widget.id).take(10).toList();
+    } catch (_) { return []; }
   }
 
   Future<void> toggleFavorite() async {
@@ -818,6 +838,7 @@ class _ChapterListPageState extends State<ChapterListPage> {
       chapterLabel: chapter.label,
       page: previous?.chapterId == chapter.id ? previous!.page : 0,
       finished: previous?.finished ?? <String>{},
+      chapterProgress: {...?previous?.chapterProgress, chapter.id: previous?.chapterProgress[chapter.id] ?? 0},
     );
     await ReadingStore.save(record);
     if (!mounted) return;
@@ -1082,9 +1103,10 @@ class _ChapterListPageState extends State<ChapterListPage> {
                                     ?.copyWith(fontWeight: FontWeight.w800),
                               ),
                               const SizedBox(height: 10),
-                              Text(
-                                '${widget.id.startsWith(komikindoPrefix) ? 'KomikIndo' : 'Shinigami'}  ·  ${items.length} chapter',
-                              ),
+                              Wrap(spacing: 8, runSpacing: 6, alignment: WrapAlignment.center, children: [
+                                Chip(label: Text(widget.id.startsWith(komikindoPrefix) ? 'KomikIndo' : 'Shinigami')),
+                                Chip(label: Text('${items.length} chapter')),
+                              ]),
                               FutureBuilder<Map<String, dynamic>>(
                                 future: details,
                                 builder: (context, data) {
@@ -1098,7 +1120,7 @@ class _ChapterListPageState extends State<ChapterListPage> {
                                             top: 8,
                                           ),
                                           child: Text(
-                                            'Rating sumber: $rating / 10',
+                                            '★ $rating',
                                           ),
                                         )
                                       : const SizedBox.shrink();
@@ -1203,6 +1225,7 @@ class _ChapterListPageState extends State<ChapterListPage> {
                                   for (final genre in genres)
                                     ActionChip(
                                       label: Text(genre),
+                                      backgroundColor: genreColor(genre).withValues(alpha: Theme.of(context).brightness == Brightness.dark ? .28 : .16),
                                       onPressed: () =>
                                           openExploreGenre(context, genre),
                                     ),
@@ -1227,6 +1250,18 @@ class _ChapterListPageState extends State<ChapterListPage> {
                             );
                           },
                         ),
+                        FutureBuilder<List<Manga>>(future: similar, builder: (context, data) {
+                          if (!data.hasData || data.data!.isEmpty) return const SizedBox.shrink();
+                          return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            const SizedBox(height: 24), Text('Komik Serupa', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
+                            const SizedBox(height: 12), SizedBox(height: 210, child: ListView.separated(scrollDirection: Axis.horizontal,
+                              itemCount: data.data!.length, separatorBuilder: (_, _) => const SizedBox(width: 12),
+                              itemBuilder: (context, i) { final item = data.data![i]; return SizedBox(width: 110, child: InkWell(onTap: () => openManga(context, item),
+                                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [ClipRRect(borderRadius: BorderRadius.circular(10),
+                                  child: SizedBox(width: 110, height: 150, child: Cover(url: item.cover))), const SizedBox(height: 4),
+                                  Text(item.title, maxLines: 2, overflow: TextOverflow.ellipsis), Text(item.source, style: Theme.of(context).textTheme.labelSmall)]))); })),
+                          ]);
+                        }),
                         const SizedBox(height: 28),
                         Text(
                           'Daftar chapter',
@@ -1240,6 +1275,7 @@ class _ChapterListPageState extends State<ChapterListPage> {
                             chapter: chapter,
                             finished:
                                 record?.finished.contains(chapter.id) == true,
+                            progress: record?.chapterProgress[chapter.id] ?? (record?.chapterId == chapter.id ? 0 : null),
                             onTap: () => open(chapter),
                           ),
                       ],
@@ -1274,15 +1310,31 @@ class _ChapterListPageState extends State<ChapterListPage> {
   );
 }
 
+Color genreColor(String genre) {
+  switch (canonicalGenre(genre)) {
+    case 'action': return const Color(0xffb43d33);
+    case 'fantasy': return const Color(0xff774cb2);
+    case 'romance': return const Color(0xffb84176);
+    case 'mystery': return const Color(0xff286b92);
+    case 'comedy': return const Color(0xffa37300);
+    case 'horror': return const Color(0xff5d405c);
+    case 'adventure': return const Color(0xff36835f);
+    case 'drama': return const Color(0xffa25632);
+    default: return const Color(0xff51747a);
+  }
+}
+
 class ChapterTile extends StatelessWidget {
   const ChapterTile({
     super.key,
     required this.chapter,
     required this.finished,
     required this.onTap,
+    this.progress,
   });
   final ChapterData chapter;
   final bool finished;
+  final int? progress;
   final VoidCallback onTap;
   @override
   Widget build(BuildContext context) {
@@ -1292,7 +1344,7 @@ class ChapterTile extends StatelessWidget {
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: finished
+          color: finished || progress != null
               ? colors.outlineVariant
               : colors.primary.withValues(alpha: .75),
         ),
@@ -1302,11 +1354,11 @@ class ChapterTile extends StatelessWidget {
         title: Text(
           chapter.label,
           style: TextStyle(
-            color: finished ? colors.onSurfaceVariant : colors.primary,
+            color: finished || progress != null ? colors.onSurfaceVariant : colors.primary,
             fontWeight: FontWeight.w600,
           ),
         ),
-        subtitle: finished ? const Text('Selesai dibaca') : null,
+        subtitle: finished ? const Text('Selesai dibaca') : progress != null ? Text('Sedang dibaca · $progress%') : null,
         trailing: const Icon(Icons.chevron_right),
         onTap: onTap,
       ),
@@ -1354,6 +1406,7 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
       chapterLabel: chapter.label,
       page: 0,
       finished: {...record.finished},
+      chapterProgress: {...record.chapterProgress, chapter.id: record.chapterProgress[chapter.id] ?? 0},
     );
     await ReadingStore.save(next);
     if (!mounted) return;
@@ -1378,6 +1431,7 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
         chapterLabel: r.chapterLabel,
         page: page,
         finished: done,
+        chapterProgress: {...r.chapterProgress},
       ),
     );
   }
@@ -1423,12 +1477,19 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
             chapterLabel: chapter.title,
             page: value,
             finished: {...record.finished},
+            chapterProgress: {...record.chapterProgress, chapter.id: ((value / chapter.pages.length) * 100).floor().clamp(0, 99)},
           );
           save();
           if (mounted) setState(() {});
         },
         onChapterFinished: (chapter) {
           record.finished.add(chapter.id);
+          record.chapterProgress[chapter.id] = 100;
+          save();
+        },
+        onChapterProgress: (chapter, percent) {
+          if (record.finished.contains(chapter.id) || record.chapterId != chapter.id || record.chapterProgress[chapter.id] == percent) return;
+          record.chapterProgress[chapter.id] = percent;
           save();
         },
         loadNextChapter: (currentId) async {

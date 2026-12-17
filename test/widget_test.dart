@@ -10,6 +10,7 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     await tester.pumpWidget(Komora(prefs: prefs));
     await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
     expect(find.byWidgetPredicate((w) => w is Image && w.semanticLabel == 'Komora'), findsOneWidget);
     await tester.tap(find.text('Jelajah'));
     await tester.pump(const Duration(milliseconds: 300));

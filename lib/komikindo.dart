@@ -53,9 +53,26 @@ class KomikIndo {
   }
   Future<Map<String, dynamic>> details(String id) async {
     final doc = html.parse(await _get(_url(_path(id))));
-    final description = doc.querySelector('#sinopsis [itemprop=description]')?.text.trim() ?? '';
+    final root = doc.querySelector('#sinopsis [itemprop=description]');
+    final paragraphs = root?.querySelectorAll('p') ?? [];
+    String clean(String text) => text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final description = paragraphs.isEmpty ? clean(root?.text ?? '') : paragraphs.map((p) => clean(p.text)).where((p) => p.isNotEmpty).join('\n\n');
     final genres = doc.querySelectorAll('a[href*="/genres/"]').map((e) => {'name': e.text.trim()}).where((e) => e['name']!.isNotEmpty).toList();
     return {'data': {'description': description, 'taxonomy': {'Genre': genres}}};
+  }
+  Future<List<KomikIndoComic>> similar(String id) async {
+    final doc = html.parse(await _get(_url(_path(id))));
+    final results = <KomikIndoComic>[];
+    for (final card in doc.querySelectorAll('#mirip .serieslist li')) {
+      final link = card.querySelector('h3 a');
+      final uri = Uri.tryParse(link?.attributes['href'] ?? '');
+      final title = link?.text.trim() ?? '';
+      final cover = card.querySelector('img')?.attributes['src'] ?? '';
+      if (uri != null && uri.host == 'komikindo.sh' && uri.path.startsWith('/komik/') && title.isNotEmpty) {
+        results.add(KomikIndoComic('$komikindoPrefix${uri.path}', title, cover));
+      }
+    }
+    return results;
   }
   Future<List<KomikIndoChapter>> chapters(String id) async {
     return parseChapters(await _get(_url(_path(id))));
