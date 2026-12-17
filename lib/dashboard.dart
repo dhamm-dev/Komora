@@ -76,6 +76,36 @@ class ShinigamiCatalog {
   });
 }
 
+class TrendingController extends ChangeNotifier {
+  TrendingController({required this.load});
+  final Future<List<Manga>> Function(String period) load;
+  final Map<String, List<Manga>> cache = {};
+  String selected = 'daily';
+  String? shown;
+  List<Manga>? items;
+  bool loading = false, failed = false, disposed = false;
+  int generation = 0;
+  Future<void> select(String period, {bool force = false}) async {
+    selected = period;
+    final request = ++generation;
+    if (!force && cache.containsKey(period)) {
+      items = cache[period]; shown = period; loading = false; failed = false; notifyListeners(); return;
+    }
+    loading = true; failed = false; notifyListeners();
+    try {
+      final result = await load(period);
+      if (disposed || request != generation) return;
+      cache[period] = result; items = result; shown = period;
+    } catch (_) {
+      if (disposed || request != generation) return;
+      failed = true;
+    } finally {
+      if (!disposed && request == generation) { loading = false; notifyListeners(); }
+    }
+  }
+  @override void dispose() { disposed = true; generation++; super.dispose(); }
+}
+
 class KomoraDashboard extends StatefulWidget {
   const KomoraDashboard({super.key, required this.onSearch, this.motionEnabled});
   final VoidCallback onSearch;
@@ -87,8 +117,8 @@ class KomoraDashboard extends StatefulWidget {
 class _KomoraDashboardState extends State<KomoraDashboard> {
   static const double headerHeight = 76;
   final catalog = ShinigamiCatalog();
-  late Future<List<Manga>> popular, latest;
-  String period = 'daily';
+  late Future<List<Manga>> banner, latest;
+  late TrendingController trending;
   final pageController = PageController();
   final scrollController = ScrollController();
   bool scrolled = false;
@@ -99,6 +129,7 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
   @override
   void initState() {
     super.initState();
+    trending = TrendingController(load: catalog.trending)..select('daily');
     reload();
     timer = Timer.periodic(const Duration(seconds: 6), (_) {
       if (!mounted || !autoPlay || !(widget.motionEnabled?.call() ?? true) ||
@@ -116,10 +147,10 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
   }
 
   void reload() {
-    popular = catalog.trending(period);
+    banner = catalog.trending('daily');
     latest = catalog.latest();
     unawaited(
-      popular.then<void>((_) {}, onError: (Object _, StackTrace _) {}),
+      banner.then<void>((_) {}, onError: (Object _, StackTrace _) {}),
     );
     unawaited(latest.then<void>((_) {}, onError: (Object _, StackTrace _) {}));
   }
@@ -127,6 +158,7 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
   @override
   void dispose() {
     timer?.cancel();
+    trending.dispose();
     scrollController.dispose();
     pageController.dispose();
     super.dispose();
@@ -146,7 +178,7 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
       padding: const EdgeInsets.fromLTRB(0, headerHeight, 0, 104),
       children: [
         Stack(key: const ValueKey('dashboard-banner-area'), clipBehavior: Clip.none, children: [Padding(padding: const EdgeInsets.only(bottom: 24), child: FutureBuilder<List<Manga>>(
-          future: popular,
+          future: banner,
           builder: (context, snapshot) {
             if (snapshot.connectionState != ConnectionState.done) {
               return const SizedBox(
@@ -222,28 +254,28 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
         const SizedBox(height: 28),
         Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: sectionTitle(context, 'Sedang trending')),
         const SizedBox(height: 10),
-        Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: Align(alignment: Alignment.centerLeft, child: SegmentedButton<String>(
+        Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: ListenableBuilder(listenable: trending, builder: (context, _) => Align(alignment: Alignment.centerLeft, child: SegmentedButton<String>(
           style: ButtonStyle(visualDensity: VisualDensity.compact, textStyle: WidgetStateProperty.all(const TextStyle(fontSize: 12))),
           segments: const [
             ButtonSegment(value: 'daily', label: Text('Harian')),
             ButtonSegment(value: 'weekly', label: Text('Mingguan')),
           ],
-          selected: {period},
-          onSelectionChanged: (v) => setState(() {
-            period = v.first;
-            active = 0;
-            popular = catalog.trending(period);
-            unawaited(
-              popular.then<void>((_) {}, onError: (Object _, StackTrace _) {}),
-            );
-          }),
-        ))),
+          selected: {trending.selected},
+          onSelectionChanged: (v) { if (v.first != trending.selected) trending.select(v.first); },
+        )))),
         const SizedBox(height: 14),
-        Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: FutureBuilder<List<Manga>>(
-          future: popular,
-          builder: (context, snapshot) =>
-              mangaList(context, snapshot, () => setState(reload)),
-        )),
+        Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: ListenableBuilder(listenable: trending, builder: (context, _) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (trending.loading) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text('Memuat ${trending.selected == 'daily' ? 'harian' : 'mingguan'}…')),
+          if (trending.loading && trending.items == null) const SizedBox(height: 180, child: Center(child: CircularProgressIndicator())),
+          if (trending.failed) Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Gagal memuat ${trending.selected == 'daily' ? 'harian' : 'mingguan'}${trending.shown == null ? '.' : '. Menampilkan ${trending.shown == 'daily' ? 'harian' : 'mingguan'}.'}'),
+            TextButton(onPressed: () => trending.select(trending.selected, force: true), child: const Text('Coba lagi')),
+          ]),
+          if (trending.items != null) AnimatedSwitcher(
+            duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 300),
+            transitionBuilder: (child, animation) => FadeTransition(opacity: animation, child: SlideTransition(position: Tween<Offset>(begin: const Offset(.04, 0), end: Offset.zero).animate(animation), child: child)),
+            child: KeyedSubtree(key: ValueKey(trending.shown), child: mangaList(context, AsyncSnapshot.withData(ConnectionState.done, trending.items!), () {}))),
+        ]))),
         const SizedBox(height: 28),
         Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: sectionTitle(context, 'Update terbaru')),
         const SizedBox(height: 14),

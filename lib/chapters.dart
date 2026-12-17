@@ -469,7 +469,7 @@ class FloatingCover extends StatefulWidget {
 class _FloatingCoverState extends State<FloatingCover>
     with SingleTickerProviderStateMixin {
   late final AnimationController motion;
-  bool paused = false;
+  bool motionEnabled = true;
   @override
   void initState() {
     super.initState();
@@ -477,6 +477,9 @@ class _FloatingCoverState extends State<FloatingCover>
       vsync: this,
       duration: const Duration(seconds: 4),
     );
+    SharedPreferences.getInstance().then((prefs) {
+      if (mounted) { motionEnabled = prefs.getBool('motion_enabled') ?? true; syncMotion(); }
+    });
   }
 
   @override
@@ -486,7 +489,7 @@ class _FloatingCoverState extends State<FloatingCover>
   }
 
   void syncMotion() {
-    if (MediaQuery.disableAnimationsOf(context) || paused) {
+    if (MediaQuery.disableAnimationsOf(context) || !motionEnabled) {
       motion.stop();
     } else if (!motion.isAnimating) {
       motion.repeat();
@@ -516,16 +519,6 @@ class _FloatingCoverState extends State<FloatingCover>
             child: ComicCover(url: widget.url),
           ),
         ),
-      ),
-      IconButton(
-        tooltip: paused ? 'Putar animasi cover' : 'Jeda animasi cover',
-        onPressed: MediaQuery.disableAnimationsOf(context)
-            ? null
-            : () {
-                setState(() => paused = !paused);
-                syncMotion();
-              },
-        icon: Icon(paused ? Icons.play_arrow : Icons.pause, size: 18),
       ),
     ],
   );
@@ -589,6 +582,42 @@ class ChapterData {
     value['chapter_title'] as String? ?? '',
   );
   String get label => 'Chapter $number${title.isEmpty ? '' : ' · $title'}';
+}
+
+class RecommendedComic {
+  const RecommendedComic(this.id, this.title, this.cover, this.description);
+  final String id, title, cover, description;
+  factory RecommendedComic.fromJson(Map<String, dynamic> json) {
+    final portrait = json['cover_portrait_url'] as String? ?? '';
+    return RecommendedComic(json['manga_id'] as String? ?? '', json['title'] as String? ?? 'Tanpa judul',
+      portrait.isNotEmpty ? portrait : (json['cover_image_url'] as String? ?? ''), json['description'] as String? ?? '');
+  }
+}
+
+String? shinigamiStatus(int? status) => switch (status) { 1 => 'Ongoing', 2 => 'Complete', _ => null };
+Color genreColor(String genre) {
+  switch (canonicalGenre(genre)) {
+    case 'action': return const Color(0xffb43d33);
+    case 'fantasy': return const Color(0xff774cb2);
+    case 'romance': return const Color(0xffb84176);
+    case 'mystery': return const Color(0xff286b92);
+    case 'comedy': return const Color(0xffa37300);
+    case 'horror': return const Color(0xff5d405c);
+    case 'adventure': return const Color(0xff36835f);
+    case 'drama': return const Color(0xffa25632);
+    case 'isekai': return const Color(0xff5e5bb0);
+    case 'slice-of-life': return const Color(0xff5a8762);
+    case 'martial-arts': return const Color(0xffa74830);
+    case 'school-life': return const Color(0xff327d8d);
+    case 'sci-fi': return const Color(0xff3260a2);
+    case 'sports': return const Color(0xffa96222);
+    case 'historical': return const Color(0xff846232);
+    case 'supernatural': return const Color(0xff765d9c);
+    default:
+      var hash = 0;
+      for (final unit in canonicalGenre(genre).codeUnits) { hash = (hash * 31 + unit) % 360; }
+      return HSVColor.fromAHSV(1, hash.toDouble(), .53, .65).toColor();
+  }
 }
 
 class ReadingRecord {
@@ -771,6 +800,7 @@ class _ChapterListPageState extends State<ChapterListPage> {
   final api = ChapterApi();
   late Future<List<ChapterData>> chapters;
   late Future<Map<String, dynamic>> details;
+  late Future<List<RecommendedComic>> similar;
   bool favorite = false;
   bool favoriteBusy = true;
   @override
@@ -782,6 +812,7 @@ class _ChapterListPageState extends State<ChapterListPage> {
                 ? KomikIndo().details(widget.id)
                 : api.request('/v1/manga/detail/${widget.id}'))
             .catchError((_) => <String, dynamic>{});
+    similar = loadSimilar();
     FavoriteStore.all().then((items) {
       if (mounted) {
         setState(() {
@@ -790,6 +821,17 @@ class _ChapterListPageState extends State<ChapterListPage> {
         });
       }
     });
+  }
+
+  Future<List<RecommendedComic>> loadSimilar() async {
+    if (widget.id.startsWith(komikindoPrefix)) {
+      return (await KomikIndo().similar(widget.id)).where((item) => item.id != widget.id).take(10)
+          .map((item) => RecommendedComic(item.id, item.title, item.cover, '')).toList();
+    }
+    final response = await api.request('/v1/manga/${widget.id}/similar');
+    final data = response['data'] as Map<String, dynamic>?;
+    return (data?['mangas'] as List<dynamic>? ?? []).whereType<Map<String, dynamic>>()
+        .map(RecommendedComic.fromJson).where((item) => item.id.isNotEmpty && item.id != widget.id).take(10).toList();
   }
 
   Future<void> toggleFavorite() async {
@@ -1089,9 +1131,10 @@ class _ChapterListPageState extends State<ChapterListPage> {
                                     ?.copyWith(fontWeight: FontWeight.w800),
                               ),
                               const SizedBox(height: 10),
-                              Text(
-                                '${widget.id.startsWith(komikindoPrefix) ? 'KomikIndo' : 'Shinigami'}  ·  ${items.length} chapter',
-                              ),
+                              Wrap(spacing: 8, runSpacing: 6, alignment: WrapAlignment.center, children: [
+                                Chip(label: Text(widget.id.startsWith(komikindoPrefix) ? 'KomikIndo' : 'Shinigami')),
+                                Chip(label: Text('${items.length} chapter')),
+                              ]),
                               FutureBuilder<Map<String, dynamic>>(
                                 future: details,
                                 builder: (context, data) {
@@ -1099,16 +1142,12 @@ class _ChapterListPageState extends State<ChapterListPage> {
                                       data.data?['data']
                                           as Map<String, dynamic>?;
                                   final rating = json?['user_rate'];
-                                  return rating is num
-                                      ? Padding(
-                                          padding: const EdgeInsets.only(
-                                            top: 8,
-                                          ),
-                                          child: Text(
-                                            'Rating sumber: $rating / 10',
-                                          ),
-                                        )
-                                      : const SizedBox.shrink();
+                                  final rawStatus = json?['status'];
+                                  final status = json?['status_label'] as String? ?? shinigamiStatus(rawStatus is int ? rawStatus : null) ?? 'Status belum diketahui';
+                                  return Wrap(spacing: 8, alignment: WrapAlignment.center, children: [
+                                    Chip(label: Text(status)),
+                                    if (rating is num && rating > 0 && rating <= 10) Chip(label: Text('★ $rating')),
+                                  ]);
                                 },
                               ),
                               const SizedBox(height: 12),
@@ -1210,6 +1249,7 @@ class _ChapterListPageState extends State<ChapterListPage> {
                                   for (final genre in genres)
                                     ActionChip(
                                       label: Text(genre),
+                                      backgroundColor: genreColor(genre).withValues(alpha: Theme.of(context).brightness == Brightness.dark ? .28 : .16),
                                       onPressed: () =>
                                           openExploreGenre(context, genre),
                                     ),
@@ -1234,6 +1274,24 @@ class _ChapterListPageState extends State<ChapterListPage> {
                             );
                           },
                         ),
+                        FutureBuilder<List<RecommendedComic>>(future: similar, builder: (context, data) {
+                          if (data.connectionState != ConnectionState.done) return const Padding(padding: EdgeInsets.symmetric(vertical: 16), child: LinearProgressIndicator());
+                          if (data.hasError) { return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            const Text('Komik serupa belum dapat dimuat.'),
+                            TextButton(onPressed: () => setState(() => similar = loadSimilar()), child: const Text('Coba lagi')),
+                          ]); }
+                          if (data.data == null || data.data!.isEmpty) return const SizedBox.shrink();
+                          return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            const SizedBox(height: 24), Text('Komik Serupa', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
+                            const SizedBox(height: 12), SizedBox(height: 225, child: ListView.separated(scrollDirection: Axis.horizontal,
+                              itemCount: data.data!.length, separatorBuilder: (_, _) => const SizedBox(width: 12),
+                              itemBuilder: (context, i) { final item = data.data![i]; return SizedBox(width: 110, child: InkWell(
+                                onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ChapterListPage(id: item.id, title: item.title, cover: item.cover, description: item.description))),
+                                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [ClipRRect(borderRadius: BorderRadius.circular(10),
+                                  child: SizedBox(width: 110, height: 150, child: ComicCover(url: item.cover))), const SizedBox(height: 4),
+                                  Text(item.title, maxLines: 2, overflow: TextOverflow.ellipsis), Text(item.id.startsWith(komikindoPrefix) ? 'KomikIndo' : 'Shinigami', style: Theme.of(context).textTheme.labelSmall)]))); })),
+                          ]);
+                        }),
                         const SizedBox(height: 28),
                         Text(
                           'Daftar chapter',

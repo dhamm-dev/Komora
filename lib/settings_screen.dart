@@ -103,7 +103,7 @@ class _KomoraSettingsState extends State<KomoraSettings> {
         for (final item in [(ThemeMode.system, 'Ikuti sistem'), (ThemeMode.light, 'Terang'), (ThemeMode.dark, 'Gelap')]) RadioListTile<ThemeMode>(value: item.$1, title: Text(item.$2)),
       ])),
       ]),
-      SwitchListTile(title: const Text('Gerakan otomatis banner'), value: widget.prefs.getBool('motion_enabled') ?? true,
+      SwitchListTile(title: const Text('Gerakan otomatis banner dan cover'), value: widget.prefs.getBool('motion_enabled') ?? true,
         onChanged: (value) async { await widget.prefs.setBool('motion_enabled', value); if (mounted) setState(() {}); }),
       const SizedBox(height: 24), section(context, [Text('Penyimpanan & riwayat', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
       const SizedBox(height: 12), FutureBuilder<int>(future: cacheSize, builder: (context, data) => Text(data.hasData ? 'Cache: ${(data.data! / 1000000).toStringAsFixed(1)} / 300 MB' : 'Menghitung cache...')),

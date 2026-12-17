@@ -52,10 +52,43 @@ class KomikIndo {
     return result;
   }
   Future<Map<String, dynamic>> details(String id) async {
-    final doc = html.parse(await _get(_url(_path(id))));
-    final description = doc.querySelector('#sinopsis [itemprop=description]')?.text.trim() ?? '';
+    return parseDetails(await _get(_url(_path(id))));
+  }
+  static Map<String, dynamic> parseDetails(String body) {
+    final doc = html.parse(body);
+    final root = doc.querySelector('#sinopsis [itemprop=description]');
+    final paragraphs = root?.querySelectorAll('p') ?? [];
+    String clean(String text) => text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final description = paragraphs.isEmpty ? clean(root?.text ?? '') : paragraphs.map((p) => clean(p.text)).where((p) => p.isNotEmpty).join('\n\n');
     final genres = doc.querySelectorAll('a[href*="/genres/"]').map((e) => {'name': e.text.trim()}).where((e) => e['name']!.isNotEmpty).toList();
-    return {'data': {'description': description, 'taxonomy': {'Genre': genres}}};
+    final ratingNode = doc.querySelector('[itemprop="ratingValue"]');
+    final parsedRating = num.tryParse((ratingNode?.attributes['content'] ?? ratingNode?.text ?? '').trim());
+    final rating = parsedRating != null && parsedRating > 0 && parsedRating <= 10 ? parsedRating : null;
+    String? status;
+    for (final label in doc.querySelectorAll('b')) {
+      if (label.text.trim().toLowerCase() == 'status:') {
+        final value = label.parent?.text.replaceAll(RegExp(r'\s+'), ' ').trim().toLowerCase() ?? '';
+        if (value.contains('berjalan') || value.contains('ongoing')) status = 'Ongoing';
+        if (value.contains('tamat') || value.contains('complete') || value.contains('selesai')) status = 'Complete';
+        break;
+      }
+    }
+    return {'data': {'description': description, 'status_label': status, 'user_rate': rating, 'taxonomy': {'Genre': genres}}};
+  }
+  Future<List<KomikIndoComic>> similar(String id) async => parseSimilar(await _get(_url(_path(id))));
+  static List<KomikIndoComic> parseSimilar(String body) {
+    final doc = html.parse(body);
+    final results = <KomikIndoComic>[];
+    for (final card in doc.querySelectorAll('#mirip .serieslist li')) {
+      final link = card.querySelector('h3 a');
+      final uri = Uri.tryParse(link?.attributes['href'] ?? '');
+      final title = link?.text.trim() ?? '';
+      final cover = card.querySelector('img')?.attributes['data-src'] ?? card.querySelector('img')?.attributes['src'] ?? '';
+      if (uri != null && uri.scheme == 'https' && uri.host == 'komikindo.sh' && uri.path.startsWith('/komik/') && title.isNotEmpty) {
+        results.add(KomikIndoComic('$komikindoPrefix${uri.path}', title, cover));
+      }
+    }
+    return results;
   }
   Future<List<KomikIndoChapter>> chapters(String id) async {
     return parseChapters(await _get(_url(_path(id))));
