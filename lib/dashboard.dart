@@ -249,11 +249,11 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
           child: InkWell(onTap: widget.onSearch, borderRadius: BorderRadius.circular(14), child: const Padding(padding: EdgeInsets.all(16), child: Row(children: [Icon(Icons.search), SizedBox(width: 10), Expanded(child: Text('Cari judul komik', maxLines: 1, overflow: TextOverflow.ellipsis))]))))),
         ]),
         const SizedBox(height: 28),
-        Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: sectionTitle(context, 'Lanjutkan membaca')),
+        Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: sectionTitle(context, 'Lanjutkan membaca', icon: Icons.menu_book_rounded)),
         const SizedBox(height: 10),
         const Padding(padding: EdgeInsets.symmetric(horizontal: 20), child: ReadingShelf()),
         const SizedBox(height: 28),
-        Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: sectionTitle(context, 'Sedang trending')),
+        Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: sectionTitle(context, 'Sedang trending', icon: Icons.local_fire_department_rounded)),
         const SizedBox(height: 10),
         Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: ListenableBuilder(listenable: trending, builder: (context, _) => Align(alignment: Alignment.centerLeft, child: SegmentedButton<String>(
           style: ButtonStyle(visualDensity: VisualDensity.compact, textStyle: WidgetStateProperty.all(const TextStyle(fontSize: 12))),
@@ -278,7 +278,7 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
             child: KeyedSubtree(key: ValueKey(trending.shown), child: mangaList(context, AsyncSnapshot.withData(ConnectionState.done, trending.items!), () {}))),
         ]))),
         const SizedBox(height: 28),
-        Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: sectionTitle(context, 'Update terbaru')),
+        Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: sectionTitle(context, 'Update terbaru', icon: Icons.update_rounded)),
         const SizedBox(height: 14),
         Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: FutureBuilder<List<Manga>>(
           future: latest,
@@ -334,10 +334,12 @@ class BannerIndicators extends StatelessWidget {
   ]));
 }
 
-Widget sectionTitle(BuildContext context, String title) => Row(children: [
-  Container(width: 25, height: 25, padding: const EdgeInsets.all(5),
+Widget sectionTitle(BuildContext context, String title, {IconData? icon}) => Row(children: [
+  Container(width: 25, height: 25, padding: const EdgeInsets.all(4),
     decoration: BoxDecoration(color: Theme.of(context).colorScheme.primaryContainer, borderRadius: BorderRadius.circular(7)),
-    child: DecoratedBox(decoration: BoxDecoration(border: Border.all(color: Theme.of(context).colorScheme.onPrimaryContainer, width: 1.5), borderRadius: BorderRadius.circular(2)))),
+    child: icon == null
+      ? DecoratedBox(decoration: BoxDecoration(border: Border.all(color: Theme.of(context).colorScheme.onPrimaryContainer, width: 1.5), borderRadius: BorderRadius.circular(2)))
+      : Icon(icon, size: 17, color: Theme.of(context).colorScheme.onPrimaryContainer)),
   const SizedBox(width: 9),
   Expanded(child: Text(title, style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold))),
 ]);
