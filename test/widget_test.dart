@@ -5,6 +5,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:komora/main.dart';
 
 void main() {
+  testWidgets('aplikasi langsung membuka beranda tanpa video', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    await tester.pumpWidget(Komora(prefs: prefs));
+    expect(find.text('Beranda'), findsOneWidget);
+    expect(find.text('Ketuk untuk melewati'), findsNothing);
+  });
   testWidgets('jelajah dan pilihan tema', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();

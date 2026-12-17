@@ -12,7 +12,6 @@ import 'genres.dart';
 import 'liquid_nav.dart';
 import 'dart:convert';
 import 'package:flutter/services.dart';
-import 'intro.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -112,7 +111,7 @@ class _KomoraState extends State<Komora> with WidgetsBindingObserver {
       theme: appearance.theme(Brightness.light),
       darkTheme: appearance.theme(Brightness.dark),
       themeMode: appearance.background == BackgroundStyle.defaults ? mode : ThemeMode.dark,
-      home: KomoraIntro(child: Builder(builder: (context) {
+      home: Builder(builder: (context) {
         final colors = Theme.of(context).colorScheme;
         return Scaffold(
         extendBody: true,
@@ -132,7 +131,7 @@ class _KomoraState extends State<Komora> with WidgetsBindingObserver {
         )),
         bottomNavigationBar: LiquidNavigation(selected: page, onSelected: (value) => setState(() => page = value)),
       );
-      })),
+      }),
     );
   }
 }
