@@ -85,6 +85,7 @@ class KomoraDashboard extends StatefulWidget {
 }
 
 class _KomoraDashboardState extends State<KomoraDashboard> {
+  static const double headerHeight = 76;
   final catalog = ShinigamiCatalog();
   late Future<List<Manga>> popular, latest;
   String period = 'daily';
@@ -142,9 +143,9 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
       return false;
     }, child: Stack(children: [ListView(
       controller: scrollController,
-      padding: const EdgeInsets.fromLTRB(0, 76, 0, 104),
+      padding: const EdgeInsets.fromLTRB(0, headerHeight, 0, 104),
       children: [
-        Stack(clipBehavior: Clip.none, children: [Padding(padding: const EdgeInsets.only(bottom: 24), child: FutureBuilder<List<Manga>>(
+        Stack(key: const ValueKey('dashboard-banner-area'), clipBehavior: Clip.none, children: [Padding(padding: const EdgeInsets.only(bottom: 24), child: FutureBuilder<List<Manga>>(
           future: popular,
           builder: (context, snapshot) {
             if (snapshot.connectionState != ConnectionState.done) {
@@ -212,7 +213,7 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
         )),
         Positioned(bottom: 0, left: 20, right: 20, child: Material(
           elevation: 2, borderRadius: BorderRadius.circular(14), color: colors.surfaceContainerHigh,
-          child: InkWell(onTap: widget.onSearch, borderRadius: BorderRadius.circular(14), child: const Padding(padding: EdgeInsets.all(16), child: Row(children: [Icon(Icons.search), SizedBox(width: 10), Text('Cari judul komik')]))))),
+          child: InkWell(onTap: widget.onSearch, borderRadius: BorderRadius.circular(14), child: const Padding(padding: EdgeInsets.all(16), child: Row(children: [Icon(Icons.search), SizedBox(width: 10), Expanded(child: Text('Cari judul komik', maxLines: 1, overflow: TextOverflow.ellipsis))]))))),
         ]),
         const SizedBox(height: 28),
         Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: sectionTitle(context, 'Lanjutkan membaca')),
@@ -252,7 +253,7 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
               mangaList(context, snapshot, () => setState(reload), latestUpdates: true),
         )),
       ],
-    ), Positioned(top: 0, left: 0, right: 0, child: AnimatedContainer(key: const ValueKey('dashboard-header'),
+    ), Positioned(top: 0, left: 0, right: 0, height: headerHeight, child: AnimatedContainer(key: const ValueKey('dashboard-header'),
       duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 200),
       color: colors.surface.withValues(alpha: scrolled ? .86 : 1), padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Align(alignment: Alignment.centerRight, child: TextButton(onPressed: () {

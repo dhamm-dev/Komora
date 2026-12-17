@@ -5,6 +5,20 @@ import 'package:komora/dashboard.dart';
 import 'package:komora/chapters.dart';
 
 void main() {
+  for (final size in [const Size(320, 640), const Size(390, 844), const Size(700, 900)]) {
+    testWidgets('header dan banner bertemu pada lebar ${size.width}', (tester) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(MaterialApp(home: MediaQuery(data: MediaQueryData(size: size, textScaler: const TextScaler.linear(1.4)),
+        child: Scaffold(body: KomoraDashboard(onSearch: () {})))));
+      await tester.pump();
+      final header = tester.getRect(find.byKey(const ValueKey('dashboard-header')));
+      final banner = tester.getRect(find.byKey(const ValueKey('dashboard-banner-area')));
+      expect(header.bottom, banner.top);
+    });
+  }
   testWidgets('header kembali ke atas saat wordmark ditekan', (tester) async {
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: KomoraDashboard(onSearch: () {}))));
     await tester.pump(const Duration(seconds: 1));
