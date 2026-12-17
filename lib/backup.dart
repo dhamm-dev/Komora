@@ -9,7 +9,7 @@ class ReadingBackup {
       'format': 'komora-history', 'version': favorites == null ? 1 : 2, 'records': records.map((r) => r.toJson()).toList(),
       if (favorites != null) 'favorites': favorites.map((f) => f.toJson()).toList(),
     })));
-    if (data.length > maxBytes || records.length > 10000) throw const FormatException('Riwayat terlalu besar');
+    if (data.length > maxBytes || records.length > 10000 || (favorites?.length ?? 0) > 10000) throw const FormatException('Backup terlalu besar');
     return data;
   }
   static List<ReadingRecord> decode(List<int> bytes) {

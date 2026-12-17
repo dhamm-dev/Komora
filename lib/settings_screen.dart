@@ -68,10 +68,19 @@ class _KomoraSettingsState extends State<KomoraSettings> {
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Gabungkan')),
           FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Ganti riwayat'))]));
       if (replace == null) return;
-      await ReadingStore.restore(records, replace: replace);
-      if (favorites != null) await FavoriteStore.restore(favorites, replace: replace);
+      final oldHistory = widget.prefs.getString(ReadingStore.key);
+      final oldFavorites = widget.prefs.getString(FavoriteStore.key);
+      try {
+        await ReadingStore.restore(records, replace: replace);
+        if (favorites != null) await FavoriteStore.restore(favorites, replace: replace);
+      } catch (_) {
+        if (oldHistory == null) { await widget.prefs.remove(ReadingStore.key); } else { await widget.prefs.setString(ReadingStore.key, oldHistory); }
+        if (oldFavorites == null) { await widget.prefs.remove(FavoriteStore.key); } else { await widget.prefs.setString(FavoriteStore.key, oldFavorites); }
+        readingChanges.value++; favoriteChanges.value++;
+        rethrow;
+      }
       message('Backup berhasil dipulihkan.');
-    } catch (_) { message('Backup tidak valid atau gagal dibaca. Riwayat tidak diubah.'); }
+    } catch (_) { message('Backup tidak valid atau pemulihan gagal. Periksa kembali data di Pustaka.'); }
     finally { if (mounted) setState(() => working = false); }
   }
   Widget colorChoices(String title, int selected, ValueChanged<int> change) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -93,7 +102,7 @@ class _KomoraSettingsState extends State<KomoraSettings> {
     final appearance = widget.appearance;
     final auto = widget.prefs.getBool('auto_update_download') ?? false;
     final wifiOnly = widget.prefs.getBool('auto_update_wifi_only') ?? true;
-    return ListView(padding: const EdgeInsets.fromLTRB(22, 24, 22, 36), children: [
+    return ListView(padding: const EdgeInsets.fromLTRB(22, 24, 22, 104), children: [
       Text('Pengaturan', style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w900)),
       const SizedBox(height: 24),
       section(context, [Text('Tampilan & tema', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),

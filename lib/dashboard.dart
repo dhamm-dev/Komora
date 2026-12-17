@@ -7,7 +7,10 @@ import 'chapters.dart';
 import 'komikindo.dart';
 import 'cache.dart';
 import 'genres.dart';
+import 'notifications.dart';
 import 'package:flutter/services.dart';
+
+String? shinigamiStatus(int? status) => switch (status) { 1 => 'Ongoing', 2 => 'Complete', _ => null };
 
 class Manga {
   const Manga({
@@ -137,12 +140,13 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
   @override
   Widget build(BuildContext context) {
     return NotificationListener<ScrollNotification>(onNotification: (notification) {
+      if (notification.depth != 0 || notification.metrics.axis != Axis.vertical) return false;
       final next = notification.metrics.pixels > 8;
       if (scrolled != next) setState(() => scrolled = next);
       return false;
     }, child: Stack(children: [ListView(
       controller: scrollController,
-      padding: const EdgeInsets.fromLTRB(0, 76, 0, 32),
+      padding: const EdgeInsets.fromLTRB(0, 76, 0, 104),
       children: [
         FutureBuilder<List<Manga>>(
           future: banner,
@@ -170,7 +174,7 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
                       fit: StackFit.expand,
                       children: [
                         Cover(url: slides[i].banner),
-                        Positioned(top: 8, right: 60, child: SourceBadge(source: slides[i].source)),
+                        Positioned(top: 44, right: 12, child: SourceBadge(source: slides[i].source)),
                         const DecoratedBox(
                           decoration: BoxDecoration(
                             gradient: LinearGradient(
@@ -195,7 +199,9 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
                             ),
                           ),
                         ),
+                        Positioned(bottom: 8, left: 0, right: 0, height: 28, child: DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.transparent, Theme.of(context).colorScheme.surface])))),
                         Positioned(top: 12, left: 14, child: TweenAnimationBuilder<double>(
+                          key: ValueKey('rank-$i-${i == active}'),
                           tween: Tween(begin: i == active && i < 3 && !MediaQuery.disableAnimationsOf(context) ? .8 : 1, end: 1),
                           duration: const Duration(milliseconds: 400), curve: Curves.easeOutBack,
                           builder: (context, scale, child) => Transform.scale(scale: scale, child: child),
@@ -239,7 +245,7 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
           future: popular,
           builder: (context, snapshot) {
             if (snapshot.connectionState != ConnectionState.done && snapshot.hasData) {
-              return Column(children: [LinearProgressIndicator(), mangaList(context, AsyncSnapshot.withData(ConnectionState.done, snapshot.data!), () {})]);
+              return Column(children: [Text('Memuat ${period == 'daily' ? 'harian' : 'mingguan'}…'), const LinearProgressIndicator(), mangaList(context, AsyncSnapshot.withData(ConnectionState.done, snapshot.data!), () {})]);
             }
             return AnimatedSwitcher(duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 300),
               transitionBuilder: (child, animation) => FadeTransition(opacity: animation, child: SlideTransition(position: Tween<Offset>(begin: const Offset(.04, 0), end: Offset.zero).animate(animation), child: child)),
@@ -255,11 +261,11 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
               mangaList(context, snapshot, () => setState(reload), latestUpdates: true),
         )),
       ],
-    ), Positioned(top: 0, left: 0, right: 0, child: AnimatedContainer(duration: const Duration(milliseconds: 200),
+    ), Positioned(top: 0, left: 0, right: 0, child: AnimatedContainer(key: const ValueKey('dashboard-header'), duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 200),
       color: Theme.of(context).colorScheme.surface.withValues(alpha: scrolled ? .86 : 1),
       padding: const EdgeInsets.symmetric(horizontal: 16), child: Row(children: [IconButton(tooltip: 'Notifikasi chapter baru', icon: const Icon(Icons.notifications_outlined), onPressed: () async {
         try { await const MethodChannel('dev.dhamm.komora/updates').invokeMethod<void>('notificationPermission'); } catch (_) { }
-        if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Komora memeriksa chapter baru untuk Favorit sekitar setiap satu jam.')));
+        if (context.mounted) Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const ChapterNotificationsPage()));
       }), const Spacer(), TextButton(onPressed: () {
         if (!scrollController.hasClients) return;
         if (MediaQuery.disableAnimationsOf(context)) { scrollController.jumpTo(0); } else { scrollController.animateTo(0, duration: const Duration(milliseconds: 500), curve: Curves.easeOutCubic); }
@@ -299,8 +305,9 @@ Widget mangaList(
   if (snapshot.hasError) return RetryNotice(onRetry: retry);
   final items = snapshot.data ?? [];
   if (items.isEmpty) return const Text('Belum ada komik untuk ditampilkan.');
+  final textScale = MediaQuery.textScalerOf(context).scale(1.0);
   return SizedBox(
-    height: 340,
+    height: 340 + (textScale > 1 ? (textScale - 1) * 120 : 0),
     child: ListView.separated(
       scrollDirection: Axis.horizontal,
       itemCount: items.length,
@@ -333,7 +340,9 @@ Widget mangaList(
                 style: const TextStyle(fontWeight: FontWeight.bold),
               ),
               if (items[i].chapter != null) Text('Chapter ${items[i].chapter}'),
-              if (items[i].status == 1) const Text('Ongoing'),
+              if (shinigamiStatus(items[i].status) case final label?) Padding(padding: const EdgeInsets.only(top: 4), child: DecoratedBox(
+                decoration: BoxDecoration(color: Theme.of(context).colorScheme.primaryContainer, borderRadius: BorderRadius.circular(6)),
+                child: Padding(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2), child: Text(label, style: TextStyle(fontSize: 10, color: Theme.of(context).colorScheme.onPrimaryContainer))))),
               const Spacer(),
               TextButton(onPressed: () => openManga(context, items[i]), child: const Text('Baca')),
               ]))),
@@ -555,7 +564,7 @@ class _ExplorePageState extends State<ExplorePage> {
           Expanded(child: ClipRRect(borderRadius: BorderRadius.circular(14), child: Stack(fit: StackFit.expand, children: [Cover(url: items[i].cover), Positioned(top: 6, right: 6, child: SourceBadge(source: items[i].source))]))),
           const SizedBox(height: 6), Text(items[i].title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.bold)),
         ])), childCount: items.length))),
-      SliverPadding(padding: const EdgeInsets.all(20), sliver: SliverToBoxAdapter(child: Column(children: [
+      SliverPadding(padding: const EdgeInsets.fromLTRB(20, 20, 20, 104), sliver: SliverToBoxAdapter(child: Column(children: [
         if (loading) const Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator())),
         if (error.isNotEmpty) Column(children: [Text(error), TextButton(onPressed: loadMore, child: const Text('Coba lagi'))]),
         if (!loading && error.isEmpty && (shiniMore || indoMore)) TextButton(onPressed: loadMore, child: const Text('Muat lebih banyak')),

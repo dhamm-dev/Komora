@@ -1,9 +1,11 @@
 import 'dart:convert';
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'reader.dart';
@@ -11,7 +13,7 @@ import 'komikindo.dart';
 import 'cache.dart';
 import 'genres.dart';
 import 'offline.dart';
-import 'dashboard.dart' show Manga, openManga, Cover;
+import 'dashboard.dart' show Manga, openManga, Cover, shinigamiStatus;
 
 final readingChanges = ValueNotifier<int>(0);
 final favoriteChanges = ValueNotifier<int>(0);
@@ -67,7 +69,9 @@ class FavoriteStore {
     final current = replace ? <FavoriteComic>[] : await all();
     final ids = imported.map((e) => e.id).toSet();
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(key, jsonEncode([...imported, ...current.where((e) => !ids.contains(e.id))].map((e) => e.toJson()).toList()));
+    if (!await prefs.setString(key, jsonEncode([...imported, ...current.where((e) => !ids.contains(e.id))].map((e) => e.toJson()).toList()))) {
+      throw StateError('Favorit tidak dapat disimpan');
+    }
     favoriteChanges.value++;
   }
 }
@@ -161,7 +165,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
           visibleDownloads.isEmpty,
         ][tab];
         return ListView(
-          padding: const EdgeInsets.fromLTRB(20, 24, 20, 32),
+          padding: const EdgeInsets.fromLTRB(20, 24, 20, 104),
           children: [
             Row(
               children: [
@@ -663,10 +667,10 @@ class ReadingStore {
         ...current.where((r) => !importedIds.contains(r.id)),
       ];
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(
+      if (!await prefs.setString(
         key,
         jsonEncode(merged.map((r) => r.toJson()).toList()),
-      );
+      )) { throw StateError('Riwayat tidak dapat disimpan'); }
       readingChanges.value++;
     });
     _pending = operation.catchError((_) {});
@@ -820,6 +824,9 @@ class _ChapterListPageState extends State<ChapterListPage> {
         ),
         next,
       );
+      if (next) {
+        try { await const MethodChannel('dev.dhamm.komora/updates').invokeMethod<void>('notificationPermission'); } catch (_) { }
+      }
       if (mounted) setState(() => favorite = next);
     } finally {
       if (mounted) setState(() => favoriteBusy = false);
@@ -1114,16 +1121,12 @@ class _ChapterListPageState extends State<ChapterListPage> {
                                       data.data?['data']
                                           as Map<String, dynamic>?;
                                   final rating = json?['user_rate'];
-                                  return rating is num
-                                      ? Padding(
-                                          padding: const EdgeInsets.only(
-                                            top: 8,
-                                          ),
-                                          child: Text(
-                                            '★ $rating',
-                                          ),
-                                        )
-                                      : const SizedBox.shrink();
+                                  final rawStatus = json?['status'];
+                                  final status = json?['status_label'] as String? ?? shinigamiStatus(rawStatus is int ? rawStatus : null) ?? 'Status belum diketahui';
+                                  return Wrap(spacing: 8, alignment: WrapAlignment.center, children: [
+                                    Chip(label: Text(status)),
+                                    if (rating is num && rating > 0) Chip(label: Text('★ $rating')),
+                                  ]);
                                 },
                               ),
                               const SizedBox(height: 12),
@@ -1320,7 +1323,18 @@ Color genreColor(String genre) {
     case 'horror': return const Color(0xff5d405c);
     case 'adventure': return const Color(0xff36835f);
     case 'drama': return const Color(0xffa25632);
-    default: return const Color(0xff51747a);
+    case 'isekai': return const Color(0xff5e5bb0);
+    case 'slice-of-life': return const Color(0xff5a8762);
+    case 'martial-arts': return const Color(0xffa74830);
+    case 'school-life': return const Color(0xff327d8d);
+    case 'sci-fi': return const Color(0xff3260a2);
+    case 'sports': return const Color(0xffa96222);
+    case 'historical': return const Color(0xff846232);
+    case 'supernatural': return const Color(0xff765d9c);
+    default:
+      var hash = 0;
+      for (final unit in canonicalGenre(genre).codeUnits) { hash = (hash * 31 + unit) % 360; }
+      return HSVColor.fromAHSV(1, hash.toDouble(), .53, .65).toColor();
   }
 }
 
@@ -1381,6 +1395,7 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
   late Future<List<ChapterData>> chapterListFuture;
   int readerGeneration = 0;
   bool chapterListFailed = false;
+  Timer? progressSaveTimer;
   @override
   void initState() {
     super.initState();
@@ -1436,6 +1451,11 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
     );
   }
 
+  @override void dispose() {
+    if (progressSaveTimer?.isActive == true) { progressSaveTimer?.cancel(); save(); }
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) => FutureBuilder<List<Uri>>(
     future: pages,
@@ -1477,7 +1497,7 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
             chapterLabel: chapter.title,
             page: value,
             finished: {...record.finished},
-            chapterProgress: {...record.chapterProgress, chapter.id: ((value / chapter.pages.length) * 100).floor().clamp(0, 99)},
+            chapterProgress: {...record.chapterProgress, chapter.id: record.finished.contains(chapter.id) ? 100 : ((value / chapter.pages.length) * 100).floor().clamp(0, 99)},
           );
           save();
           if (mounted) setState(() {});
@@ -1490,7 +1510,8 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
         onChapterProgress: (chapter, percent) {
           if (record.finished.contains(chapter.id) || record.chapterId != chapter.id || record.chapterProgress[chapter.id] == percent) return;
           record.chapterProgress[chapter.id] = percent;
-          save();
+          progressSaveTimer?.cancel();
+          progressSaveTimer = Timer(const Duration(milliseconds: 400), save);
         },
         loadNextChapter: (currentId) async {
           if (chapterListFailed) {

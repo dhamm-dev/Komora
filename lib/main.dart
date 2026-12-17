@@ -42,6 +42,9 @@ class _KomoraState extends State<Komora> with WidgetsBindingObserver {
     exploreNavigationRequests.addListener(openExplore);
     favoriteChanges.addListener(syncFavorites);
     syncFavorites();
+    const MethodChannel('dev.dhamm.komora/updates').setMethodCallHandler((call) async {
+      if (call.method == 'notificationOpened') await openPendingComic();
+    });
     WidgetsBinding.instance.addObserver(this);
     updateTimer = Timer.periodic(const Duration(minutes: 15), (_) {
       if (widget.prefs.getBool('auto_update_download') ?? false) checkUpdates();
@@ -52,8 +55,8 @@ class _KomoraState extends State<Komora> with WidgetsBindingObserver {
       orElse: () => ThemeMode.system,
     );
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      await checkUpdates();
       await openPendingComic();
+      await checkUpdates();
     });
   }
 
@@ -62,7 +65,7 @@ class _KomoraState extends State<Komora> with WidgetsBindingObserver {
   Future<void> syncFavorites() async {
     try { final items = await FavoriteStore.all(); await const MethodChannel('dev.dhamm.komora/updates').invokeMethod<void>('syncFavorites', {'favorites': jsonEncode(items.map((e) => e.toJson()).toList())}); } catch (_) { }
   }
-  @override void dispose() { favoriteChanges.removeListener(syncFavorites); exploreNavigationRequests.removeListener(openExplore); updateTimer?.cancel(); WidgetsBinding.instance.removeObserver(this); appearance.removeListener(refreshAppearance); appearance.dispose(); super.dispose(); }
+  @override void dispose() { const MethodChannel('dev.dhamm.komora/updates').setMethodCallHandler(null); favoriteChanges.removeListener(syncFavorites); exploreNavigationRequests.removeListener(openExplore); updateTimer?.cancel(); WidgetsBinding.instance.removeObserver(this); appearance.removeListener(refreshAppearance); appearance.dispose(); super.dispose(); }
   @override void didChangeAppLifecycleState(AppLifecycleState state) { if (state == AppLifecycleState.resumed) { checkUpdates(); openPendingComic(); } }
   Future<void> openPendingComic() async {
     try {
@@ -114,7 +117,7 @@ class _KomoraState extends State<Komora> with WidgetsBindingObserver {
         return Scaffold(
         extendBody: true,
         body: DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
-          colors: appearance.background == BackgroundStyle.oled ? [colors.surface, colors.surface] : [colors.primaryContainer.withValues(alpha: .38), colors.surface], stops: const [0, .55])), child: SafeArea(
+          colors: appearance.background == BackgroundStyle.oled ? [colors.surface, colors.surface] : [colors.primaryContainer.withValues(alpha: .38), colors.surface], stops: const [0, .55])), child: SafeArea(bottom: false,
           child: AnimatedSwitcher(
             duration: MediaQuery.disableAnimationsOf(context)
                 ? Duration.zero

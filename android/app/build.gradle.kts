@@ -9,6 +9,7 @@ plugins {
 dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.2")
     implementation("org.jsoup:jsoup:1.21.2")
+    testImplementation("junit:junit:4.13.2")
 }
 
 android {

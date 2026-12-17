@@ -42,20 +42,24 @@ void main() {
     expect(fake.played, isTrue);
     expect(find.text('Video Mora'), findsOneWidget);
     fake.complete(); await tester.pump(); await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byKey(const ValueKey('intro')), findsNothing);
     expect(find.text('Beranda siap'), findsOneWidget);
   });
   testWidgets('ketuk lewati tanpa menunggu video', (tester) async {
     await start(tester); fake.initialized(); await tester.pump(); await tester.pump();
     await tester.tap(find.text('Ketuk untuk melewati')); await tester.pump(); await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byKey(const ValueKey('intro')), findsNothing);
     expect(find.text('Beranda siap'), findsOneWidget);
   });
   testWidgets('gagal memuat video tetap masuk ke beranda', (tester) async {
     fake.fail = true; await start(tester); await tester.pump(); await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byKey(const ValueKey('intro')), findsNothing);
     expect(find.text('Beranda siap'), findsOneWidget);
   });
   testWidgets('video yang tidak siap tidak menahan aplikasi selamanya', (tester) async {
     await start(tester);
     await tester.pump(const Duration(seconds: 9)); await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byKey(const ValueKey('intro')), findsNothing);
     expect(find.text('Beranda siap'), findsOneWidget);
   });
   testWidgets('kurangi gerakan menampilkan logo statis lalu masuk', (tester) async {
@@ -63,6 +67,7 @@ void main() {
     expect(find.byKey(const ValueKey('intro')), findsOneWidget);
     expect(fake.played, isFalse);
     await tester.pump(const Duration(milliseconds: 1000)); await tester.pump();
+    expect(find.byKey(const ValueKey('intro')), findsNothing);
     expect(find.text('Beranda siap'), findsOneWidget);
   });
 }

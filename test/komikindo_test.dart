@@ -2,6 +2,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:komora/komikindo.dart';
 
 void main() {
+  test('sinopsis merapikan spasi tanpa menghilangkan paragraf dan status', () {
+    final result = KomikIndo.parseDetails('<span><b>Status:</b> Berjalan</span><i itemprop="ratingValue">9.49</i><div id="sinopsis"><div itemprop="description"><p>  Cerita   pertama  </p><p> Paragraf    kedua </p></div></div>');
+    final data = result['data'] as Map<String, dynamic>;
+    expect(data['description'], 'Cerita pertama\n\nParagraf kedua');
+    expect(data['status_label'], 'Ongoing');
+    expect(data['user_rate'], 9.49);
+  });
+  test('rekomendasi hanya membaca bagian Mirip dan mengabaikan situs lain', () {
+    final result = KomikIndo.parseSimilar('<div id="mirip"><div class="serieslist"><ul><li><img src="https://komikindo.sh/a.jpg"><h3><a href="https://komikindo.sh/komik/a/">A</a></h3></li><li><h3><a href="https://example.com/komik/b/">B</a></h3></li></ul></div></div>');
+    expect(result.map((e) => e.id), ['komikindo:/komik/a/']);
+  });
   test('katalog hanya mengambil kartu KomikIndo dan mempertahankan sumber', () {
     final result = KomikIndo.parseCatalog('''<div class="animposx"><a><img src="https://komikindo.sh/c.jpg"></a><div class="tt"><h3><a href="https://komikindo.sh/komik/contoh/">Contoh</a></h3></div></div>
       <div class="animposx"><div class="tt"><h3><a href="https://example.com/komik/palsu/">Palsu</a></h3></div></div>''');
