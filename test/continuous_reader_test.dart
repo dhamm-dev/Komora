@@ -4,9 +4,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:komora/reader.dart';
 
 class FakePage extends StatefulWidget {
-  const FakePage({super.key, required this.label, required this.onLoaded});
+  const FakePage({super.key, required this.label, required this.onLoaded, this.height = 550});
   final String label;
   final VoidCallback onLoaded;
+  final double height;
   @override
   State<FakePage> createState() => _FakePageState();
 }
@@ -22,10 +23,18 @@ class _FakePageState extends State<FakePage> {
 
   @override
   Widget build(BuildContext context) =>
-      SizedBox(height: 550, child: Center(child: Text(widget.label)));
+      SizedBox(height: widget.height, child: Center(child: Text(widget.label)));
 }
 
 void main() {
+  testWidgets('progres bertambah di dalam halaman panjang', (tester) async {
+    final progress = <int>[];
+    await tester.pumpWidget(MaterialApp(home: ComicReader(chapterId: 'a', title: 'Chapter 1', pages: [Uri.https('example.com', '/page')],
+      pageBuilder: (uri, loaded) => FakePage(label: uri.path, onLoaded: loaded, height: 1400),
+      onChapterProgress: (_, value) => progress.add(value))));
+    await tester.pump(); await tester.drag(find.byType(SingleChildScrollView), const Offset(0, -300)); await tester.pump();
+    expect(progress, isNotEmpty); expect(progress.last, greaterThan(0)); expect(progress.last, lessThan(100));
+  });
   testWidgets('chapter berikutnya tersambung dan posisi berubah dua arah', (
     tester,
   ) async {

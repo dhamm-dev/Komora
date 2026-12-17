@@ -17,7 +17,7 @@ class ComicReader extends StatefulWidget {
   const ComicReader({super.key, required this.title, required this.pages,
     this.chapterId = '', this.initialPage = 0, this.onPageChanged, this.onFinish,
     this.onPreviousChapter, this.onNextChapter, this.loadNextChapter,
-    this.onChapterPosition, this.onChapterFinished, this.pageBuilder});
+    this.onChapterPosition, this.onChapterFinished, this.onChapterProgress, this.pageBuilder});
   final String title, chapterId;
   final List<Uri> pages;
   final int initialPage;
@@ -26,6 +26,7 @@ class ComicReader extends StatefulWidget {
   final Future<ReaderChapter?> Function(String chapterId)? loadNextChapter;
   final void Function(ReaderChapter chapter, int page)? onChapterPosition;
   final void Function(ReaderChapter chapter)? onChapterFinished;
+  final void Function(ReaderChapter chapter, int percent)? onChapterProgress;
   @visibleForTesting
   final Widget Function(Uri uri, VoidCallback onLoaded)? pageBuilder;
   @override State<ComicReader> createState() => _ComicReaderState();
@@ -112,6 +113,12 @@ class _ComicReaderState extends State<ComicReader> {
       if (segment.id == widget.chapterId) widget.onPageChanged?.call(foundPage);
       if (oldChapter != foundChapter || (foundPage == segment.pages.length - 1 && oldPage != foundPage)) showChapter(segment);
     }
+    final currentBox = pageKeys[pageKey(foundChapter, foundPage)]?.currentContext?.findRenderObject();
+    if (currentBox is RenderBox && currentBox.attached && currentBox.size.height > 0) {
+      final offset = (cutoff - currentBox.localToGlobal(Offset.zero).dy) / currentBox.size.height;
+      final fraction = (foundPage + offset.clamp(0.0, 1.0)) / chapters[foundChapter].pages.length;
+      widget.onChapterProgress?.call(chapters[foundChapter], (fraction * 100).floor().clamp(0, 99));
+    }
     if (noNext && currentChapter == chapters.length - 1 && scrollController.position.extentAfter <= 24) markFinished(chapters.last);
     if (!loadingNext && !noNext && !nextError && scrollController.position.extentAfter < MediaQuery.sizeOf(context).height * 2) loadNext();
   }
@@ -149,7 +156,7 @@ class _ComicReaderState extends State<ComicReader> {
   }
   Widget makePage(int c, int p) {
     final uri = chapters[c].pages[p];
-    final loaded = () => pageLoaded(c, p);
+    void loaded() => pageLoaded(c, p);
     return KeyedSubtree(key: pageKeys.putIfAbsent(pageKey(c, p), GlobalKey.new),
       child: widget.pageBuilder?.call(uri, loaded) ?? ComicPage(uri: uri, number: p + 1, onLoaded: loaded));
   }
@@ -169,7 +176,7 @@ class _ComicReaderState extends State<ComicReader> {
             if (noNext) const Padding(padding: EdgeInsets.all(24), child: Text('Belum ada chapter berikutnya.', style: TextStyle(color: Colors.white))),
           ])))
         : PageView.builder(controller: pageController, reverse: direction == ReadingDirection.rightToLeft,
-          itemCount: segment.pages.length, onPageChanged: (value) { setState(() => current = value); widget.onChapterPosition?.call(segment, value); if (segment.id == widget.chapterId) widget.onPageChanged?.call(value); if (value == segment.pages.length - 1) { showChapter(segment); markFinished(segment); } },
+          itemCount: segment.pages.length, onPageChanged: (value) { setState(() => current = value); widget.onChapterPosition?.call(segment, value); widget.onChapterProgress?.call(segment, ((value / segment.pages.length) * 100).floor()); if (segment.id == widget.chapterId) widget.onPageChanged?.call(value); if (value == segment.pages.length - 1) { showChapter(segment); markFinished(segment); } },
           itemBuilder: (_, p) => InteractiveViewer(child: Center(child: makePage(currentChapter, p)))),
       )),
       if (notice != null) IgnorePointer(child: Center(child: DecoratedBox(decoration: BoxDecoration(color: const Color(0xd927211e), borderRadius: BorderRadius.circular(20)),

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -92,6 +93,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
       chapterLabel: item.chapterLabel,
       page: previous?.chapterId == item.chapterId ? previous!.page : 0,
       finished: previous?.finished ?? <String>{},
+      chapterProgress: {...?previous?.chapterProgress, item.chapterId: previous?.chapterProgress[item.chapterId] ?? 0},
     );
     await ReadingStore.save(record);
     if (mounted) {
@@ -152,7 +154,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
           visibleDownloads.isEmpty,
         ][tab];
         return ListView(
-          padding: const EdgeInsets.fromLTRB(20, 24, 20, 32),
+          padding: const EdgeInsets.fromLTRB(20, 24, 20, 104),
           children: [
             Row(
               children: [
@@ -598,10 +600,12 @@ class ReadingRecord {
     required this.chapterLabel,
     required this.page,
     required this.finished,
-  });
+    Map<String, int>? chapterProgress,
+  }) : chapterProgress = chapterProgress ?? {};
   final String id, title, cover, chapterId, chapterLabel;
   final int page;
   final Set<String> finished;
+  final Map<String, int> chapterProgress;
   factory ReadingRecord.fromJson(Map<String, dynamic> m) => ReadingRecord(
     id: m['id'] as String,
     title: m['title'] as String,
@@ -612,6 +616,7 @@ class ReadingRecord {
     finished: (m['finished'] as List<dynamic>? ?? [])
         .whereType<String>()
         .toSet(),
+    chapterProgress: (m['chapterProgress'] is Map ? (m['chapterProgress'] as Map).map((key, value) => MapEntry(key.toString(), value is int ? value.clamp(0, 100) : 0)) : <String, int>{}),
   );
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -621,6 +626,7 @@ class ReadingRecord {
     'chapterLabel': chapterLabel,
     'page': page,
     'finished': finished.toList(),
+    'chapterProgress': chapterProgress,
   };
 }
 
@@ -818,6 +824,7 @@ class _ChapterListPageState extends State<ChapterListPage> {
       chapterLabel: chapter.label,
       page: previous?.chapterId == chapter.id ? previous!.page : 0,
       finished: previous?.finished ?? <String>{},
+      chapterProgress: {...?previous?.chapterProgress, chapter.id: previous?.chapterProgress[chapter.id] ?? 0},
     );
     await ReadingStore.save(record);
     if (!mounted) return;
@@ -1240,6 +1247,7 @@ class _ChapterListPageState extends State<ChapterListPage> {
                             chapter: chapter,
                             finished:
                                 record?.finished.contains(chapter.id) == true,
+                            progress: record?.chapterProgress[chapter.id] ?? (record?.chapterId == chapter.id ? 0 : null),
                             onTap: () => open(chapter),
                           ),
                       ],
@@ -1280,9 +1288,11 @@ class ChapterTile extends StatelessWidget {
     required this.chapter,
     required this.finished,
     required this.onTap,
+    this.progress,
   });
   final ChapterData chapter;
   final bool finished;
+  final int? progress;
   final VoidCallback onTap;
   @override
   Widget build(BuildContext context) {
@@ -1292,7 +1302,7 @@ class ChapterTile extends StatelessWidget {
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: finished
+          color: finished || progress != null
               ? colors.outlineVariant
               : colors.primary.withValues(alpha: .75),
         ),
@@ -1302,11 +1312,11 @@ class ChapterTile extends StatelessWidget {
         title: Text(
           chapter.label,
           style: TextStyle(
-            color: finished ? colors.onSurfaceVariant : colors.primary,
+            color: finished || progress != null ? colors.onSurfaceVariant : colors.primary,
             fontWeight: FontWeight.w600,
           ),
         ),
-        subtitle: finished ? const Text('Selesai dibaca') : null,
+        subtitle: finished ? const Text('Selesai dibaca') : progress == null ? null : Text('Sedang dibaca · $progress%'),
         trailing: const Icon(Icons.chevron_right),
         onTap: onTap,
       ),
@@ -1329,6 +1339,7 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
   late Future<List<ChapterData>> chapterListFuture;
   int readerGeneration = 0;
   bool chapterListFailed = false;
+  Timer? progressSaveTimer;
   @override
   void initState() {
     super.initState();
@@ -1346,6 +1357,7 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
   }
 
   Future<void> goToChapter(ChapterData chapter) async {
+    if (progressSaveTimer?.isActive == true) { progressSaveTimer?.cancel(); save(); }
     final next = ReadingRecord(
       id: record.id,
       title: record.title,
@@ -1354,6 +1366,7 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
       chapterLabel: chapter.label,
       page: 0,
       finished: {...record.finished},
+      chapterProgress: {...record.chapterProgress, chapter.id: record.chapterProgress[chapter.id] ?? 0},
     );
     await ReadingStore.save(next);
     if (!mounted) return;
@@ -1378,8 +1391,14 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
         chapterLabel: r.chapterLabel,
         page: page,
         finished: done,
+        chapterProgress: {...r.chapterProgress},
       ),
     );
+  }
+
+  @override void dispose() {
+    if (progressSaveTimer?.isActive == true) { progressSaveTimer?.cancel(); save(); }
+    super.dispose();
   }
 
   @override
@@ -1423,13 +1442,21 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
             chapterLabel: chapter.title,
             page: value,
             finished: {...record.finished},
+            chapterProgress: {...record.chapterProgress, chapter.id: record.finished.contains(chapter.id) ? 100 : ((value / chapter.pages.length) * 100).floor().clamp(0, 99)},
           );
           save();
           if (mounted) setState(() {});
         },
         onChapterFinished: (chapter) {
           record.finished.add(chapter.id);
+          record.chapterProgress[chapter.id] = 100;
           save();
+        },
+        onChapterProgress: (chapter, percent) {
+          if (record.finished.contains(chapter.id) || record.chapterId != chapter.id || record.chapterProgress[chapter.id] == percent) return;
+          record.chapterProgress[chapter.id] = percent;
+          progressSaveTimer?.cancel();
+          progressSaveTimer = Timer(const Duration(milliseconds: 400), save);
         },
         loadNextChapter: (currentId) async {
           if (chapterListFailed) {

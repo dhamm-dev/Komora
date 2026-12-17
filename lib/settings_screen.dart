@@ -90,7 +90,7 @@ class _KomoraSettingsState extends State<KomoraSettings> {
     final appearance = widget.appearance;
     final auto = widget.prefs.getBool('auto_update_download') ?? false;
     final wifiOnly = widget.prefs.getBool('auto_update_wifi_only') ?? true;
-    return ListView(padding: const EdgeInsets.fromLTRB(22, 24, 22, 36), children: [
+    return ListView(padding: const EdgeInsets.fromLTRB(22, 24, 22, 104), children: [
       Text('Pengaturan', style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w900)),
       const SizedBox(height: 24),
       section(context, [Text('Tampilan & tema', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
@@ -103,6 +103,8 @@ class _KomoraSettingsState extends State<KomoraSettings> {
         for (final item in [(ThemeMode.system, 'Ikuti sistem'), (ThemeMode.light, 'Terang'), (ThemeMode.dark, 'Gelap')]) RadioListTile<ThemeMode>(value: item.$1, title: Text(item.$2)),
       ])),
       ]),
+      SwitchListTile(title: const Text('Gerakan otomatis banner'), value: widget.prefs.getBool('motion_enabled') ?? true,
+        onChanged: (value) async { await widget.prefs.setBool('motion_enabled', value); if (mounted) setState(() {}); }),
       const SizedBox(height: 24), section(context, [Text('Penyimpanan & riwayat', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
       const SizedBox(height: 12), FutureBuilder<int>(future: cacheSize, builder: (context, data) => Text(data.hasData ? 'Cache: ${(data.data! / 1000000).toStringAsFixed(1)} / 300 MB' : 'Menghitung cache...')),
       const SizedBox(height: 8), FutureBuilder<int>(future: OfflineManager.instance.size(), builder: (context, data) => Text(data.hasData ? 'Unduhan offline: ${(data.data! / 1000000).toStringAsFixed(1)} MB' : 'Menghitung unduhan...')),

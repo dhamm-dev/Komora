@@ -20,6 +20,8 @@ class ReadingBackup {
     final records = <ReadingRecord>[]; final ids = <String>{};
     for (final item in raw) {
       if (item is! Map<String, dynamic> || item['id'] is! String || (item['id'] as String).isEmpty || item['title'] is! String || item['cover'] is! String || item['chapterId'] is! String || item['chapterLabel'] is! String || item['page'] is! int || (item['page'] as int) < 0 || item['finished'] is! List || !(item['finished'] as List).every((e) => e is String) || !ids.add(item['id'] as String)) throw const FormatException('Data riwayat tidak valid');
+      final progress = item['chapterProgress'];
+      if (progress != null && (progress is! Map || !progress.entries.every((e) => e.key is String && e.value is int && (e.value as int) >= 0 && (e.value as int) <= 100))) throw const FormatException('Progres chapter tidak valid');
       records.add(ReadingRecord.fromJson(item));
     }
     return records;

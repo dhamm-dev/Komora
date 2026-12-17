@@ -92,14 +92,15 @@ class _KomoraState extends State<Komora> with WidgetsBindingObserver {
       home: Builder(builder: (context) {
         final colors = Theme.of(context).colorScheme;
         return Scaffold(
+        extendBody: true,
         body: DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
-          colors: appearance.background == BackgroundStyle.oled ? [colors.surface, colors.surface] : [colors.primaryContainer.withValues(alpha: .38), colors.surface], stops: const [0, .55])), child: SafeArea(
+          colors: appearance.background == BackgroundStyle.oled ? [colors.surface, colors.surface] : [colors.primaryContainer.withValues(alpha: .38), colors.surface], stops: const [0, .55])), child: SafeArea(bottom: false,
           child: AnimatedSwitcher(
             duration: MediaQuery.disableAnimationsOf(context)
                 ? Duration.zero
                 : const Duration(milliseconds: 220),
             child: switch (page) {
-              0 => KomoraDashboard(onSearch: () => setState(() => page = 1)),
+              0 => KomoraDashboard(onSearch: () => setState(() => page = 1), motionEnabled: () => widget.prefs.getBool('motion_enabled') ?? true),
               1 => const ExplorePage(),
               2 => const FavoritesPage(),
               _ => KomoraSettings(prefs: widget.prefs, appearance: appearance, mode: mode, onMode: setMode, updates: updates, onUpdatePreferenceChanged: checkUpdates),

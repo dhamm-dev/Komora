@@ -12,7 +12,7 @@ class KomoraCache {
   KomoraCache._() : _testDirectory = null, _downloadOverride = null, _limit = maxBytes;
   @visibleForTesting
   KomoraCache.forTesting(Directory directory, {required int limit, required Future<Uint8List> Function(Uri) download})
-      : _testDirectory = directory, _downloadOverride = download, _limit = limit;
+      : _testDirectory = directory, _downloadOverride = download, _limit = limit; // ignore: prefer_initializing_formals
   static final instance = KomoraCache._();
   static const maxBytes = 300 * 1000 * 1000;
   static const maxItemBytes = 35 * 1024 * 1024;
