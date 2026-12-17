@@ -1,22 +1,34 @@
+import 'dart:async';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'cache.dart';
 
 enum ReadingDirection { vertical, leftToRight, rightToLeft }
 
+class ReaderChapter {
+  const ReaderChapter({required this.id, required this.title, required this.pages});
+  final String id, title;
+  final List<Uri> pages;
+}
+
 class ComicReader extends StatefulWidget {
   const ComicReader({super.key, required this.title, required this.pages,
-    this.initialPage = 0, this.onPageChanged, this.onFinish, this.onPreviousChapter, this.onNextChapter});
-  final String title;
+    this.chapterId = '', this.initialPage = 0, this.onPageChanged, this.onFinish,
+    this.onPreviousChapter, this.onNextChapter, this.loadNextChapter,
+    this.onChapterPosition, this.onChapterFinished, this.pageBuilder});
+  final String title, chapterId;
   final List<Uri> pages;
   final int initialPage;
   final ValueChanged<int>? onPageChanged;
-  final VoidCallback? onFinish;
-  final VoidCallback? onPreviousChapter;
-  final VoidCallback? onNextChapter;
-  @override
-  State<ComicReader> createState() => _ComicReaderState();
+  final VoidCallback? onFinish, onPreviousChapter, onNextChapter;
+  final Future<ReaderChapter?> Function(String chapterId)? loadNextChapter;
+  final void Function(ReaderChapter chapter, int page)? onChapterPosition;
+  final void Function(ReaderChapter chapter)? onChapterFinished;
+  @visibleForTesting
+  final Widget Function(Uri uri, VoidCallback onLoaded)? pageBuilder;
+  @override State<ComicReader> createState() => _ComicReaderState();
 }
 
 class _ComicReaderState extends State<ComicReader> {
@@ -24,132 +36,167 @@ class _ComicReaderState extends State<ComicReader> {
   late int current;
   late PageController pageController;
   final scrollController = ScrollController();
-  final Map<int, GlobalKey> pageKeys = {};
-  bool needsRestore = true, controls = false, lastLoaded = false, finished = false, reachedEnd = false;
+  final Map<String, GlobalKey> pageKeys = {};
+  final Set<String> lastLoaded = {}, completed = {};
+  final Set<String> loadedPages = {};
+  late final List<ReaderChapter> chapters;
+  int currentChapter = 0;
+  bool needsRestore = true, controls = false, loadingNext = false, noNext = false, nextError = false;
+  bool restoring = false;
+  String? notice;
+  Timer? noticeTimer;
 
-  @override
-  void initState() {
+  String pageKey(int chapter, int page) => '${chapters[chapter].id}:$page';
+  @override void initState() {
     super.initState();
+    chapters = [ReaderChapter(id: widget.chapterId, title: widget.title, pages: widget.pages)];
     current = widget.pages.isEmpty ? 0 : widget.initialPage.clamp(0, widget.pages.length - 1);
+    restoring = current > 0;
     pageController = PageController(initialPage: current);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
   }
-
-  @override
-  void dispose() {
+  @override void dispose() {
+    noticeTimer?.cancel();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-    pageController.dispose();
-    scrollController.dispose();
-    super.dispose();
+    pageController.dispose(); scrollController.dispose(); super.dispose();
   }
-
-  void maybeFinish() {
-    if (finished || !lastLoaded || widget.pages.isEmpty) return;
-    final atEnd = direction == ReadingDirection.vertical
-        ? reachedEnd && scrollController.hasClients && scrollController.position.extentAfter <= 24
-        : current == widget.pages.length - 1;
-    if (atEnd) { finished = true; widget.onFinish?.call(); }
+  void showChapter(ReaderChapter chapter) {
+    final number = RegExp(r'chapter\s*(\d+(?:\.\d+)?)', caseSensitive: false).firstMatch(chapter.title)?.group(1) ?? chapter.title;
+    noticeTimer?.cancel();
+    setState(() => notice = number);
+    noticeTimer = Timer(const Duration(seconds: 1), () { if (mounted) setState(() => notice = null); });
   }
-
-  void pageLoaded(int index) {
-    if (index != widget.pages.length - 1 || lastLoaded) return;
-    lastLoaded = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) maybeFinish(); });
+  void markFinished(ReaderChapter chapter) {
+    if (!lastLoaded.contains(chapter.id) || !completed.add(chapter.id)) return;
+    widget.onChapterFinished?.call(chapter);
+    if (chapter.id == widget.chapterId) widget.onFinish?.call();
   }
-
-  void updatePage(int value) {
-    if (current != value) {
-      setState(() => current = value);
-      widget.onPageChanged?.call(value);
+  void pageLoaded(int chapter, int page) {
+    final segment = chapters[chapter];
+    loadedPages.add(pageKey(chapter, page));
+    if (restoring) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !restoring) return;
+        final target = pageKeys[pageKey(currentChapter, current)]?.currentContext;
+        if (target != null) Scrollable.ensureVisible(target, duration: Duration.zero);
+        final precedingLoaded = List.generate(current, (i) => pageKey(currentChapter, i)).every(loadedPages.contains);
+        if (precedingLoaded && loadedPages.contains(pageKey(currentChapter, current))) restoring = false;
+      });
     }
-    maybeFinish();
+    if (page != segment.pages.length - 1 || !lastLoaded.add(segment.id)) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (direction == ReadingDirection.vertical) { updateVerticalPosition(); }
+      else if (chapter == currentChapter && current == segment.pages.length - 1) { markFinished(segment); }
+    });
   }
-
-  void updateVerticalPage() {
+  void updateVerticalPosition() {
+    if (direction != ReadingDirection.vertical || !scrollController.hasClients || restoring) return;
     final viewport = context.findRenderObject();
     if (viewport is! RenderBox) return;
-    final screenTop = viewport.localToGlobal(Offset.zero).dy;
-    var candidate = 0;
-    for (var i = 0; i < widget.pages.length; i++) {
-      final box = pageKeys[i]?.currentContext?.findRenderObject();
-      if (box is RenderBox && box.attached && box.localToGlobal(Offset.zero).dy <= screenTop + 160) {
-        candidate = i;
+    final cutoff = viewport.localToGlobal(Offset.zero).dy + 160;
+    int? foundChapter, foundPage;
+    for (var c = 0; c < chapters.length; c++) {
+      for (var p = 0; p < chapters[c].pages.length; p++) {
+        final box = pageKeys[pageKey(c, p)]?.currentContext?.findRenderObject();
+        if (box is RenderBox && box.attached && box.localToGlobal(Offset.zero).dy <= cutoff) { foundChapter = c; foundPage = p; }
       }
     }
-    updatePage(candidate);
+    if (foundChapter == null || foundPage == null) return;
+    final oldChapter = currentChapter, oldPage = current;
+    if (oldChapter != foundChapter || oldPage != foundPage) {
+      if (foundChapter > oldChapter) { for (var c = oldChapter; c < foundChapter; c++) { markFinished(chapters[c]); } }
+      setState(() { currentChapter = foundChapter!; current = foundPage!; });
+      final segment = chapters[foundChapter];
+      widget.onChapterPosition?.call(segment, foundPage);
+      if (segment.id == widget.chapterId) widget.onPageChanged?.call(foundPage);
+      if (oldChapter != foundChapter || (foundPage == segment.pages.length - 1 && oldPage != foundPage)) showChapter(segment);
+    }
+    if (noNext && currentChapter == chapters.length - 1 && scrollController.position.extentAfter <= 24) markFinished(chapters.last);
+    if (!loadingNext && !noNext && !nextError && scrollController.position.extentAfter < MediaQuery.sizeOf(context).height * 2) loadNext();
   }
-
+  Future<void> loadNext() async {
+    if (loadingNext || noNext || widget.loadNextChapter == null) return;
+    setState(() { loadingNext = true; nextError = false; });
+    try {
+      final next = await widget.loadNextChapter!(chapters.last.id);
+      if (!mounted) return;
+      setState(() {
+        if (next == null) { noNext = true; }
+        else if (next.pages.isEmpty || chapters.any((c) => c.id == next.id)) { nextError = true; }
+        else { chapters.add(next); }
+      });
+      if (noNext) updateVerticalPosition();
+    } catch (_) { if (mounted) setState(() => nextError = true); }
+    finally { if (mounted) setState(() => loadingNext = false); }
+  }
   void restoreVertical() {
     if (!needsRestore || direction != ReadingDirection.vertical || widget.pages.isEmpty) return;
     needsRestore = false;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final target = pageKeys[current]?.currentContext;
+      final target = pageKeys[pageKey(currentChapter, current)]?.currentContext;
       if (target != null) Scrollable.ensureVisible(target, duration: Duration.zero);
     });
   }
-
   void changeDirection(ReadingDirection value) {
     if (direction == value) return;
     setState(() {
       direction = value;
-      if (value == ReadingDirection.vertical) { needsRestore = true; }
+      if (value == ReadingDirection.vertical) { needsRestore = true; restoring = current > 0; }
       else { pageController.dispose(); pageController = PageController(initialPage: current); }
     });
   }
-
-  @override
-  Widget build(BuildContext context) {
-    restoreVertical();
-    final pages = widget.pages;
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: Stack(children: [
-        Positioned.fill(child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => setState(() => controls = !controls),
-          child: pages.isEmpty
-              ? const Center(child: Text('Tidak ada halaman untuk chapter ini.', style: TextStyle(color: Colors.white)))
-              : direction == ReadingDirection.vertical
-              ? NotificationListener<ScrollEndNotification>(
-                  onNotification: (_) { reachedEnd = scrollController.hasClients && scrollController.position.extentAfter <= 24; updateVerticalPage(); return false; },
-                  child: SingleChildScrollView(controller: scrollController,
-                    child: Column(children: [for (var i = 0; i < pages.length; i++)
-                      ComicPage(key: pageKeys.putIfAbsent(i, GlobalKey.new), uri: pages[i], number: i + 1, onLoaded: () => pageLoaded(i))])),
-                )
-              : PageView.builder(controller: pageController, reverse: direction == ReadingDirection.rightToLeft,
-                  itemCount: pages.length, onPageChanged: updatePage,
-                  itemBuilder: (_, i) => InteractiveViewer(child: Center(child: ComicPage(uri: pages[i], number: i + 1, onLoaded: () => pageLoaded(i))))),
-        )),
-        if (controls) SafeArea(child: Align(alignment: Alignment.topCenter, child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Material(color: const Color(0xe6211c1a), borderRadius: BorderRadius.circular(18), child: Row(children: [
-            IconButton(onPressed: () => Navigator.of(context).maybePop(), tooltip: 'Kembali', icon: const Icon(Icons.arrow_back, color: Colors.white)),
-            Expanded(child: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold))),
-            PopupMenuButton<ReadingDirection>(tooltip: 'Mode baca', iconColor: Colors.white, initialValue: direction, onSelected: changeDirection, itemBuilder: (_) => const [
-              PopupMenuItem(value: ReadingDirection.vertical, child: Text('Gulir vertikal')),
-              PopupMenuItem(value: ReadingDirection.leftToRight, child: Text('Kiri ke kanan')),
-              PopupMenuItem(value: ReadingDirection.rightToLeft, child: Text('Kanan ke kiri')),
-            ]),
-          ])),
-        ))),
-        if (controls && pages.isNotEmpty) SafeArea(child: Align(alignment: Alignment.bottomCenter, child: Padding(
-          padding: const EdgeInsets.all(12), child: Material(color: const Color(0xe6211c1a), borderRadius: BorderRadius.circular(18),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              IconButton(onPressed: widget.onPreviousChapter, tooltip: 'Chapter sebelumnya', icon: const Icon(Icons.skip_previous, color: Colors.white)),
-              Text('Halaman ${current + 1} / ${pages.length}', style: const TextStyle(color: Colors.white)),
-              IconButton(onPressed: widget.onNextChapter, tooltip: 'Chapter berikutnya', icon: const Icon(Icons.skip_next, color: Colors.white)),
-            ]))))),
-      ]),
-    );
+  Widget makePage(int c, int p) {
+    final uri = chapters[c].pages[p];
+    final loaded = () => pageLoaded(c, p);
+    return KeyedSubtree(key: pageKeys.putIfAbsent(pageKey(c, p), GlobalKey.new),
+      child: widget.pageBuilder?.call(uri, loaded) ?? ComicPage(uri: uri, number: p + 1, onLoaded: loaded));
+  }
+  @override Widget build(BuildContext context) {
+    restoreVertical(); final segment = chapters[currentChapter];
+    return Scaffold(backgroundColor: Colors.black, body: Stack(children: [
+      Positioned.fill(child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => setState(() => controls = !controls),
+        child: segment.pages.isEmpty ? const Center(child: Text('Tidak ada halaman untuk chapter ini.', style: TextStyle(color: Colors.white)))
+        : direction == ReadingDirection.vertical
+        ? NotificationListener<ScrollNotification>(onNotification: (n) {
+            if (n is UserScrollNotification && n.direction != ScrollDirection.idle) restoring = false;
+            if (n is ScrollUpdateNotification || n is ScrollEndNotification) updateVerticalPosition(); return false; },
+          child: SingleChildScrollView(controller: scrollController, child: Column(children: [
+            for (var c = 0; c < chapters.length; c++) for (var p = 0; p < chapters[c].pages.length; p++) makePage(c, p),
+            if (loadingNext) const Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator(color: Colors.white)),
+            if (nextError) Padding(padding: const EdgeInsets.all(24), child: TextButton(onPressed: loadNext, child: const Text('Chapter berikutnya gagal dimuat. Coba lagi'))),
+            if (noNext) const Padding(padding: EdgeInsets.all(24), child: Text('Belum ada chapter berikutnya.', style: TextStyle(color: Colors.white))),
+          ])))
+        : PageView.builder(controller: pageController, reverse: direction == ReadingDirection.rightToLeft,
+          itemCount: segment.pages.length, onPageChanged: (value) { setState(() => current = value); widget.onChapterPosition?.call(segment, value); if (segment.id == widget.chapterId) widget.onPageChanged?.call(value); if (value == segment.pages.length - 1) { showChapter(segment); markFinished(segment); } },
+          itemBuilder: (_, p) => InteractiveViewer(child: Center(child: makePage(currentChapter, p)))),
+      )),
+      if (notice != null) IgnorePointer(child: Center(child: DecoratedBox(decoration: BoxDecoration(color: const Color(0xd927211e), borderRadius: BorderRadius.circular(20)),
+        child: Padding(padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8), child: Text(notice!, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18)))))),
+      if (controls) SafeArea(child: Align(alignment: Alignment.topCenter, child: Padding(padding: const EdgeInsets.all(12),
+        child: Material(color: const Color(0xe6211c1a), borderRadius: BorderRadius.circular(18), child: Row(children: [
+          IconButton(onPressed: () => Navigator.of(context).maybePop(), tooltip: 'Kembali', icon: const Icon(Icons.arrow_back, color: Colors.white)),
+          Expanded(child: Text(segment.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold))),
+          PopupMenuButton<ReadingDirection>(tooltip: 'Mode baca', iconColor: Colors.white, initialValue: direction, onSelected: changeDirection, itemBuilder: (_) => const [
+            PopupMenuItem(value: ReadingDirection.vertical, child: Text('Gulir vertikal')),
+            PopupMenuItem(value: ReadingDirection.leftToRight, child: Text('Kiri ke kanan')),
+            PopupMenuItem(value: ReadingDirection.rightToLeft, child: Text('Kanan ke kiri')),
+          ]),
+        ]))))),
+      if (controls && segment.pages.isNotEmpty) SafeArea(child: Align(alignment: Alignment.bottomCenter, child: Padding(padding: const EdgeInsets.all(12),
+        child: Material(color: const Color(0xe6211c1a), borderRadius: BorderRadius.circular(18), child: Row(mainAxisSize: MainAxisSize.min, children: [
+          IconButton(onPressed: widget.onPreviousChapter, tooltip: 'Chapter sebelumnya', icon: const Icon(Icons.skip_previous, color: Colors.white)),
+          Text('Halaman ${current + 1} / ${segment.pages.length}', style: const TextStyle(color: Colors.white)),
+          IconButton(onPressed: widget.onNextChapter, tooltip: 'Chapter berikutnya', icon: const Icon(Icons.skip_next, color: Colors.white)),
+        ]))))),
+    ]));
   }
 }
 
 class ComicPage extends StatelessWidget {
   const ComicPage({super.key, required this.uri, required this.number, this.onLoaded});
-  final Uri uri;
-  final int number;
-  final VoidCallback? onLoaded;
+  final Uri uri; final int number; final VoidCallback? onLoaded;
   @override Widget build(BuildContext context) => CachedComicImage(url: uri.toString(), fit: BoxFit.fitWidth, foregroundColor: Colors.white,
     semanticLabel: 'Halaman $number', onLoaded: onLoaded);
 }

@@ -1,0 +1,129 @@
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:komora/reader.dart';
+
+class FakePage extends StatefulWidget {
+  const FakePage({super.key, required this.label, required this.onLoaded});
+  final String label;
+  final VoidCallback onLoaded;
+  @override
+  State<FakePage> createState() => _FakePageState();
+}
+
+class _FakePageState extends State<FakePage> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.onLoaded();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      SizedBox(height: 550, child: Center(child: Text(widget.label)));
+}
+
+void main() {
+  testWidgets('chapter berikutnya tersambung dan posisi berubah dua arah', (
+    tester,
+  ) async {
+    final positions = <String>[];
+    final completed = <String>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ComicReader(
+          chapterId: '36',
+          title: 'Chapter 36',
+          pages: [
+            Uri.https('example.com', '/36a'),
+            Uri.https('example.com', '/36b'),
+          ],
+          pageBuilder: (uri, loaded) =>
+              FakePage(label: uri.path, onLoaded: loaded),
+          onChapterPosition: (chapter, page) =>
+              positions.add('${chapter.id}:$page'),
+          onChapterFinished: (chapter) => completed.add(chapter.id),
+          loadNextChapter: (id) async => id == '36'
+              ? ReaderChapter(
+                  id: '37',
+                  title: 'Chapter 37',
+                  pages: [
+                    Uri.https('example.com', '/37a'),
+                    Uri.https('example.com', '/37b'),
+                  ],
+                )
+              : null,
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.drag(
+      find.byType(SingleChildScrollView),
+      const Offset(0, -650),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('/37a', skipOffstage: false), findsOneWidget);
+    await tester.drag(
+      find.byType(SingleChildScrollView),
+      const Offset(0, -700),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(positions.any((value) => value.startsWith('37:')), isTrue);
+    expect(completed, contains('36'));
+    expect(find.text('37'), findsOneWidget);
+    await tester.drag(find.byType(SingleChildScrollView), const Offset(0, 500));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(positions.last.startsWith('36:'), isTrue);
+    expect(find.text('36'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 1100));
+    expect(find.text('36'), findsNothing);
+  });
+  testWidgets('chapter tidak selesai jika halaman terakhir gagal dimuat', (
+    tester,
+  ) async {
+    final completed = <String>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ComicReader(
+          chapterId: '36',
+          title: 'Chapter 36',
+          pages: [
+            Uri.https('example.com', '/36a'),
+            Uri.https('example.com', '/missing'),
+          ],
+          pageBuilder: (uri, loaded) => uri.path == '/missing'
+              ? const SizedBox(height: 550, child: Text('Gagal'))
+              : FakePage(label: uri.path, onLoaded: loaded),
+          onChapterFinished: (chapter) => completed.add(chapter.id),
+          loadNextChapter: (id) async => id == '36'
+              ? ReaderChapter(
+                  id: '37',
+                  title: 'Chapter 37',
+                  pages: [Uri.https('example.com', '/37a')],
+                )
+              : null,
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.drag(
+      find.byType(SingleChildScrollView),
+      const Offset(0, -650),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.drag(
+      find.byType(SingleChildScrollView),
+      const Offset(0, -700),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(completed, isNot(contains('36')));
+    await tester.pump(const Duration(seconds: 2));
+  });
+}

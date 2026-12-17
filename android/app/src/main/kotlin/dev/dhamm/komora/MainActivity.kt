@@ -5,6 +5,7 @@ import android.net.Uri
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
+import android.os.StatFs
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
@@ -20,6 +21,7 @@ class MainActivity : FlutterActivity() {
                 when (call.method) {
                     "version" -> result.success(packageManager.getPackageInfo(packageName, 0).versionName)
                     "path" -> result.success(File(cacheDir, "komora-update.apk").absolutePath)
+                    "freeBytes" -> result.success(StatFs(filesDir.absolutePath).availableBytes)
                     "network" -> {
                         val manager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
                         val capabilities = manager.getNetworkCapabilities(manager.activeNetwork)

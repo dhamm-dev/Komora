@@ -31,8 +31,9 @@ class KomikIndo {
     final file = await KomoraCache.instance.get(url, ttl: const Duration(minutes: 15), headers: {HttpHeaders.userAgentHeader: 'Mozilla/5.0 Komora/1.0'});
     return file.readAsString();
   }
-  Future<List<KomikIndoComic>> browse({String query = '', int page = 1}) async {
-    final uri = query.isEmpty ? _url(page <= 1 ? '/daftar-manga/' : '/daftar-manga/page/$page/')
+  Future<List<KomikIndoComic>> browse({String query = '', int page = 1, Set<String> genres = const {}}) async {
+    final uri = query.isEmpty ? Uri.https('komikindo.sh', page <= 1 ? '/daftar-manga/' : '/daftar-manga/page/$page/',
+        genres.isEmpty ? null : {'genre[]': genres.first})
         : Uri.https('komikindo.sh', page <= 1 ? '/' : '/page/$page/', {'s': query});
     return parseCatalog(await _get(uri));
   }

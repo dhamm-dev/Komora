@@ -8,6 +8,8 @@ import 'chapters.dart';
 import 'updater.dart';
 import 'appearance.dart';
 import 'settings_screen.dart';
+import 'genres.dart';
+import 'liquid_nav.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -33,6 +35,7 @@ class _KomoraState extends State<Komora> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    exploreNavigationRequests.addListener(openExplore);
     WidgetsBinding.instance.addObserver(this);
     updateTimer = Timer.periodic(const Duration(minutes: 15), (_) {
       if (widget.prefs.getBool('auto_update_download') ?? false) checkUpdates();
@@ -48,7 +51,8 @@ class _KomoraState extends State<Komora> with WidgetsBindingObserver {
   }
 
   void refreshAppearance() { if (mounted) setState(() {}); }
-  @override void dispose() { updateTimer?.cancel(); WidgetsBinding.instance.removeObserver(this); appearance.removeListener(refreshAppearance); appearance.dispose(); super.dispose(); }
+  void openExplore() { if (mounted) setState(() => page = 1); }
+  @override void dispose() { exploreNavigationRequests.removeListener(openExplore); updateTimer?.cancel(); WidgetsBinding.instance.removeObserver(this); appearance.removeListener(refreshAppearance); appearance.dispose(); super.dispose(); }
   @override void didChangeAppLifecycleState(AppLifecycleState state) { if (state == AppLifecycleState.resumed) checkUpdates(); }
   Future<void> checkUpdates() async {
     if (updates.busy) return;
@@ -102,29 +106,7 @@ class _KomoraState extends State<Komora> with WidgetsBindingObserver {
             },
           ),
         )),
-        bottomNavigationBar: Container(
-          margin: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-          decoration: BoxDecoration(borderRadius: BorderRadius.circular(26), border: Border.all(color: colors.primary.withValues(alpha: .35)),
-            boxShadow: [BoxShadow(color: Color(appearance.primary).withValues(alpha: .18), blurRadius: 18, offset: const Offset(0, 5))]),
-          child: ClipRRect(borderRadius: BorderRadius.circular(26), child: NavigationBar(
-          backgroundColor: colors.surfaceContainerHigh,
-          indicatorColor: colors.primaryContainer,
-          selectedIndex: page,
-          onDestinationSelected: (value) => setState(() => page = value),
-          destinations: const [
-            NavigationDestination(
-              icon: Icon(Icons.home_outlined),
-              label: 'Beranda',
-            ),
-            NavigationDestination(icon: Icon(Icons.search), label: 'Jelajah'),
-            NavigationDestination(
-              icon: Icon(Icons.book_outlined),
-              label: 'Pustaka',
-            ),
-            NavigationDestination(icon: Icon(Icons.tune), label: 'Pengaturan'),
-          ],
-        )),
-        ),
+        bottomNavigationBar: LiquidNavigation(selected: page, onSelected: (value) => setState(() => page = value)),
       );
       }),
     );

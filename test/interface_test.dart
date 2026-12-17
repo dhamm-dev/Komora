@@ -1,0 +1,42 @@
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:komora/chapters.dart';
+import 'package:komora/dashboard.dart';
+import 'package:komora/liquid_nav.dart';
+
+void main() {
+  testWidgets('chapter dibaca dibedakan dan tetap bisa dibuka', (tester) async {
+    var opened = false;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Column(children: [
+      ChapterTile(chapter: const ChapterData('1', 1, ''), finished: false, onTap: () {}),
+      ChapterTile(chapter: const ChapterData('2', 2, ''), finished: true, onTap: () => opened = true),
+    ]))));
+    expect(find.text('Selesai dibaca'), findsOneWidget);
+    final first = tester.widget<Text>(find.text('Chapter 1'));
+    final second = tester.widget<Text>(find.text('Chapter 2'));
+    expect(first.style!.color, isNot(second.style!.color));
+    await tester.tap(find.text('Chapter 2'));
+    expect(opened, isTrue);
+  });
+  testWidgets('sinopsis dapat dibuka dan ditutup', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(child: SizedBox(width: 150, child: ExpandableSynopsis(text: List.filled(15, 'Cerita panjang').join(' ')))))));
+    expect(find.text('Baca selengkapnya'), findsOneWidget);
+    await tester.tap(find.text('Baca selengkapnya')); await tester.pump();
+    expect(find.text('Tampilkan lebih sedikit'), findsOneWidget);
+    await tester.ensureVisible(find.text('Tampilkan lebih sedikit')); await tester.pumpAndSettle();
+    await tester.tap(find.text('Tampilkan lebih sedikit')); await tester.pump();
+    expect(find.text('Baca selengkapnya'), findsOneWidget);
+  });
+  testWidgets('indikator banner mengikuti halaman aktif dan navigasi berpindah', (tester) async {
+    int selected = 0;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Column(children: [
+      const BannerIndicators(count: 3, active: 1),
+      LiquidNavigation(selected: 0, onSelected: (value) => selected = value),
+    ]))));
+    expect(tester.getSize(find.byKey(const ValueKey('banner-dot-1'))).width, 24);
+    expect(tester.getSize(find.byKey(const ValueKey('banner-dot-0'))).width, 12);
+    await tester.tap(find.text('Jelajah'));
+    expect(selected, 1);
+  });
+}

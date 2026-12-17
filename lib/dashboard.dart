@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'chapters.dart';
 import 'komikindo.dart';
 import 'cache.dart';
+import 'genres.dart';
 
 class Manga {
   const Manga({
@@ -15,9 +16,11 @@ class Manga {
     required this.banner,
     required this.description,
     this.chapter,
+    this.genres = const {},
   });
   final String id, title, cover, banner, description;
   final num? chapter;
+  final Set<String> genres;
   String get source => id.startsWith(komikindoPrefix) ? 'KomikIndo' : 'Shinigami';
   factory Manga.fromKomikIndo(KomikIndoComic item) => Manga(id: item.id, title: item.title, cover: item.cover, banner: item.cover, description: '');
   factory Manga.fromJson(Map<String, dynamic> json) => Manga(
@@ -29,6 +32,8 @@ class Manga {
     banner: json['cover_image_url'] as String? ?? '',
     description: json['description'] as String? ?? '',
     chapter: json['latest_chapter_number'] as num?,
+    genres: ((json['taxonomy'] as Map<String, dynamic>?)?['Genre'] as List<dynamic>? ?? [])
+        .whereType<Map<String, dynamic>>().map((g) => canonicalGenre(g['name'] as String? ?? '')).where((s) => s.isNotEmpty).toSet(),
   );
 }
 
@@ -58,9 +63,10 @@ class ShinigamiCatalog {
   });
   Future<List<Manga>> search(String query) =>
       get('/v1/manga/list', {'q': query, 'page_size': '20'});
-  Future<List<Manga>> browse(int page, String query) => get('/v1/manga/list', {
+  Future<List<Manga>> browse(int page, String query, Set<String> genres) => get('/v1/manga/list', {
     'sort': 'latest', 'sort_order': 'desc', 'offset': '${(page - 1) * 24}', 'limit': '24',
     if (query.isNotEmpty) 'q': query,
+    if (genres.isNotEmpty) 'genre': genres.join(','),
   });
 }
 
@@ -119,10 +125,10 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
+      padding: const EdgeInsets.fromLTRB(0, 20, 0, 32),
       children: [
-        Align(alignment: Alignment.centerRight, child: Image.asset('assets/komora-wordmark.png', width: 162, height: 42,
-          fit: BoxFit.contain, semanticLabel: 'Komora')),
+        Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: Align(alignment: Alignment.centerRight, child: Image.asset('assets/komora-wordmark.png', width: 162, height: 42,
+          fit: BoxFit.contain, semanticLabel: 'Komora'))),
         const SizedBox(height: 18),
         FutureBuilder<List<Manga>>(
           future: popular,
@@ -140,15 +146,13 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
             if (slides.isEmpty) return const Text('Belum ada komik trending.');
             return SizedBox(
               height: 230,
-              child: PageView.builder(
+              child: Stack(children: [Positioned.fill(child: PageView.builder(
                 controller: pageController,
                 itemCount: slides.length,
                 onPageChanged: (i) => setState(() => active = i),
                 itemBuilder: (context, i) => InkWell(
                   onTap: () => openManga(context, slides[i]),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(20),
-                    child: Stack(
+                  child: Stack(
                       fit: StackFit.expand,
                       children: [
                         Cover(url: slides[i].banner),
@@ -165,7 +169,7 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
                         Positioned(
                           left: 18,
                           right: 18,
-                          bottom: 18,
+                          bottom: 36,
                           child: Text(
                             '${i + 1}. ${slides[i].title}',
                             maxLines: 2,
@@ -186,27 +190,29 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
                           ),
                         )),
                       ],
-                    ),
                   ),
                 ),
-              ),
+              )),
+              Positioned(left: 20, right: 20, bottom: 10, child: BannerIndicators(count: slides.length, active: active)),
+              ]),
             );
           },
         ),
         const SizedBox(height: 16),
-        OutlinedButton.icon(
+        Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: OutlinedButton.icon(
           onPressed: widget.onSearch,
           icon: const Icon(Icons.search),
           label: const Text('Cari judul komik'),
-        ),
+        )),
         const SizedBox(height: 28),
-        sectionTitle(context, 'Lanjutkan membaca'),
+        Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: sectionTitle(context, 'Lanjutkan membaca')),
         const SizedBox(height: 10),
-        const ReadingShelf(),
+        const Padding(padding: EdgeInsets.symmetric(horizontal: 20), child: ReadingShelf()),
         const SizedBox(height: 28),
-        sectionTitle(context, 'Sedang trending'),
+        Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: sectionTitle(context, 'Sedang trending')),
         const SizedBox(height: 10),
-        SegmentedButton<String>(
+        Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: Align(alignment: Alignment.centerLeft, child: SegmentedButton<String>(
+          style: ButtonStyle(visualDensity: VisualDensity.compact, textStyle: WidgetStateProperty.all(const TextStyle(fontSize: 12))),
           segments: const [
             ButtonSegment(value: 'daily', label: Text('Harian')),
             ButtonSegment(value: 'weekly', label: Text('Mingguan')),
@@ -220,36 +226,48 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
               popular.then<void>((_) {}, onError: (Object _, StackTrace _) {}),
             );
           }),
-        ),
+        ))),
         const SizedBox(height: 14),
-        FutureBuilder<List<Manga>>(
+        Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: FutureBuilder<List<Manga>>(
           future: popular,
           builder: (context, snapshot) =>
               mangaList(context, snapshot, () => setState(reload)),
-        ),
+        )),
         const SizedBox(height: 28),
-        sectionTitle(context, 'Update terbaru'),
+        Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: sectionTitle(context, 'Update terbaru')),
         const SizedBox(height: 14),
-        FutureBuilder<List<Manga>>(
+        Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: FutureBuilder<List<Manga>>(
           future: latest,
           builder: (context, snapshot) =>
               mangaList(context, snapshot, () => setState(reload)),
-        ),
+        )),
         const SizedBox(height: 16),
-        Text(
+        Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: Text(
           'Sumber: Shinigami',
           style: TextStyle(color: colors.onSurfaceVariant),
-        ),
+        )),
       ],
     );
   }
 }
 
-Widget sectionTitle(BuildContext context, String title) => Text(
-  title,
-  style: Theme.of(context).textTheme.titleLarge
-      ?.copyWith(fontWeight: FontWeight.bold),
-);
+class BannerIndicators extends StatelessWidget {
+  const BannerIndicators({super.key, required this.count, required this.active});
+  final int count, active;
+  @override Widget build(BuildContext context) => Semantics(label: 'Banner ${active + 1} dari $count', child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+    for (var i = 0; i < count; i++) AnimatedContainer(key: ValueKey('banner-dot-$i'), duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 220),
+      margin: const EdgeInsets.symmetric(horizontal: 3), width: i == active ? 18 : 6, height: 6,
+      decoration: BoxDecoration(color: i == active ? Colors.white : Colors.white60, borderRadius: BorderRadius.circular(4))),
+  ]));
+}
+
+Widget sectionTitle(BuildContext context, String title) => Row(children: [
+  Container(width: 25, height: 25, padding: const EdgeInsets.all(5),
+    decoration: BoxDecoration(color: Theme.of(context).colorScheme.primaryContainer, borderRadius: BorderRadius.circular(7)),
+    child: DecoratedBox(decoration: BoxDecoration(border: Border.all(color: Theme.of(context).colorScheme.onPrimaryContainer, width: 1.5), borderRadius: BorderRadius.circular(2)))),
+  const SizedBox(width: 9),
+  Expanded(child: Text(title, style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold))),
+]);
 Widget mangaList(
   BuildContext context,
   AsyncSnapshot<List<Manga>> snapshot,
@@ -388,11 +406,13 @@ class _ExplorePageState extends State<ExplorePage> {
   String query = '', error = '';
   @override void initState() {
     super.initState();
+    selectedExploreGenres.addListener(onGenresChanged);
     scroll.addListener(() { if (scroll.position.extentAfter < 500 && !loading && (shiniMore || indoMore)) loadMore(); });
     loadMore();
   }
   @override
   void dispose() {
+    selectedExploreGenres.removeListener(onGenresChanged);
     debounce?.cancel();
     scroll.dispose();
     controller.dispose();
@@ -408,19 +428,41 @@ class _ExplorePageState extends State<ExplorePage> {
       loadMore();
     });
   }
+  void onGenresChanged() {
+    if (!mounted) return;
+    setState(() { generation++; page = 0; items.clear(); shiniMore = true; indoMore = true; loading = false; error = ''; });
+    loadMore();
+  }
   Future<void> loadMore() async {
     if (loading) return;
     final thisGeneration = generation, nextPage = page + 1;
+    final genres = Set<String>.of(selectedExploreGenres.value);
     final previousItems = List<Manga>.of(items);
     final results = <List<Manga>>[[], []];
+    final rawCounts = <int>[0, 0];
     setState(() { loading = true; error = ''; });
     var shiniFailed = false, indoFailed = false;
     Future<void> collect(int index, Future<List<Manga>> request) async {
       try {
         final result = await request;
+        rawCounts[index] = result.length;
+        final List<Manga> matched;
+        if (genres.isEmpty) { matched = result; }
+        else if (index == 0) { matched = result.where((item) => matchesAllGenres(item.genres, genres)).toList(); }
+        else {
+          final checks = await Future.wait(result.map((item) async {
+            final data = await komikindo.details(item.id);
+            final info = data['data'] as Map<String, dynamic>;
+            final taxonomy = info['taxonomy'] as Map<String, dynamic>;
+            final available = (taxonomy['Genre'] as List<dynamic>).whereType<Map<String, dynamic>>()
+                .map((g) => canonicalGenre(g['name'] as String? ?? '')).toSet();
+            return matchesAllGenres(available, genres);
+          }));
+          matched = [for (var i = 0; i < result.length; i++) if (checks[i]) result[i]];
+        }
         if (!mounted || thisGeneration != generation) return;
         setState(() {
-          results[index] = result;
+          results[index] = matched;
           final seen = previousItems.map((m) => m.id).toSet();
           items..clear()..addAll(previousItems);
           for (var i = 0; i < results[0].length || i < results[1].length; i++) {
@@ -430,13 +472,13 @@ class _ExplorePageState extends State<ExplorePage> {
       } catch (_) { if (index == 0) { shiniFailed = true; } else { indoFailed = true; } }
     }
     await Future.wait<void>([
-      if (shiniMore) collect(0, catalog.browse(nextPage, query)),
-      if (indoMore) collect(1, komikindo.browse(query: query, page: nextPage).then((list) => list.map(Manga.fromKomikIndo).toList())),
+      if (shiniMore) collect(0, catalog.browse(nextPage, query, genres)),
+      if (indoMore) collect(1, komikindo.browse(query: query, page: nextPage, genres: genres).then((list) => list.map(Manga.fromKomikIndo).toList())),
     ]);
     if (!mounted || thisGeneration != generation) return;
     setState(() {
-      if (!shiniFailed && shiniMore && results[0].length < 24) shiniMore = false;
-      if (!indoFailed && indoMore && results[1].isEmpty) indoMore = false;
+      if (!shiniFailed && shiniMore && rawCounts[0] < 24) shiniMore = false;
+      if (!indoFailed && indoMore && rawCounts[1] == 0) indoMore = false;
       if (!shiniFailed && !indoFailed) page = nextPage;
       if (shiniFailed || indoFailed) { error = 'Sebagian sumber gagal dimuat. Coba lagi.'; }
       loading = false;
@@ -462,11 +504,21 @@ class _ExplorePageState extends State<ExplorePage> {
           ),
         ),
       ),
+      const SizedBox(height: 12),
+      SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
+        for (final genre in {...genreLabels.keys, ...selectedExploreGenres.value}) Padding(padding: const EdgeInsets.only(right: 8), child: FilterChip(
+          label: Text(genreLabels[genre] ?? genre), selected: selectedExploreGenres.value.contains(genre), onSelected: (enabled) {
+            final next = Set<String>.of(selectedExploreGenres.value); if (enabled) { next.add(genre); } else { next.remove(genre); }
+            selectedExploreGenres.value = next;
+          }))
+      ])),
       const SizedBox(height: 20),
-      if (items.isEmpty && !loading && error.isEmpty) const Text('Tidak ada judul yang cocok.'),
+      if (items.isEmpty && !loading && error.isEmpty && !shiniMore && !indoMore) const Text('Tidak ada judul yang cocok.'),
     ]))),
       SliverPadding(padding: const EdgeInsets.symmetric(horizontal: 20), sliver: SliverGrid(
-        gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 180, mainAxisExtent: 250, crossAxisSpacing: 12, mainAxisSpacing: 16),
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: MediaQuery.sizeOf(context).width < 700 ? 3 : (MediaQuery.sizeOf(context).width < 1000 ? 4 : 5),
+          mainAxisExtent: 250, crossAxisSpacing: 12, mainAxisSpacing: 16),
         delegate: SliverChildBuilderDelegate((context, i) => InkWell(onTap: () => openManga(context, items[i]), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(child: ClipRRect(borderRadius: BorderRadius.circular(14), child: Stack(fit: StackFit.expand, children: [Cover(url: items[i].cover), Positioned(top: 6, right: 6, child: SourceBadge(source: items[i].source))]))),
           const SizedBox(height: 6), Text(items[i].title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.bold)),
@@ -474,6 +526,7 @@ class _ExplorePageState extends State<ExplorePage> {
       SliverPadding(padding: const EdgeInsets.all(20), sliver: SliverToBoxAdapter(child: Column(children: [
         if (loading) const Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator())),
         if (error.isNotEmpty) Column(children: [Text(error), TextButton(onPressed: loadMore, child: const Text('Coba lagi'))]),
+        if (!loading && error.isEmpty && (shiniMore || indoMore)) TextButton(onPressed: loadMore, child: const Text('Muat lebih banyak')),
       ]))),
     ],
   );

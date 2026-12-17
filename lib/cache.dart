@@ -125,10 +125,12 @@ class _CachedComicImageState extends State<CachedComicImage> {
   bool reported = false;
   Future<File> load() {
     final uri = Uri.parse(widget.url);
+    if (uri.scheme == 'file') return Future.value(File.fromUri(uri));
     return KomoraCache.instance.get(uri, headers: uri.host == 'cdn.shinigami.gg' ? {} : {'Referer': 'https://komikindo.sh/'});
   }
   Future<void> retry() async {
     final uri = Uri.parse(widget.url);
+    if (uri.scheme == 'file') { if (mounted) setState(() { reported = false; file = load(); }); return; }
     final headers = uri.host == 'cdn.shinigami.gg' ? <String, String>{} : {'Referer': 'https://komikindo.sh/'};
     await KomoraCache.instance.remove(uri, headers: headers);
     if (mounted) setState(() { reported = false; file = load(); });

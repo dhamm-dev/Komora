@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
@@ -7,6 +9,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'reader.dart';
 import 'komikindo.dart';
 import 'cache.dart';
+import 'genres.dart';
+import 'offline.dart';
 
 final readingChanges = ValueNotifier<int>(0);
 final favoriteChanges = ValueNotifier<int>(0);
@@ -60,56 +64,285 @@ class FavoriteStore {
   }
 }
 
-class FavoritesPage extends StatelessWidget {
-  const FavoritesPage({super.key});
+class FavoritesPage extends StatefulWidget {
+  const FavoritesPage({super.key, this.initialTab = 0});
+  final int initialTab;
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder<int>(
-    valueListenable: favoriteChanges,
-    builder: (context, _, _) => FutureBuilder<List<FavoriteComic>>(
-      future: FavoriteStore.all(),
+  State<FavoritesPage> createState() => _FavoritesPageState();
+}
+
+class _FavoritesPageState extends State<FavoritesPage> {
+  late int tab;
+  String query = '';
+  bool alphabetical = false;
+  @override
+  void initState() {
+    super.initState();
+    tab = widget.initialTab.clamp(0, 2);
+  }
+
+  Future<void> openOffline(OfflineChapter item) async {
+    final records = await ReadingStore.all();
+    final previous = records.where((r) => r.id == item.comicId).firstOrNull;
+    final record = ReadingRecord(
+      id: item.comicId,
+      title: item.comicTitle,
+      cover: item.cover,
+      chapterId: item.chapterId,
+      chapterLabel: item.chapterLabel,
+      page: previous?.chapterId == item.chapterId ? previous!.page : 0,
+      finished: previous?.finished ?? <String>{},
+    );
+    await ReadingStore.save(record);
+    if (mounted) {
+      Navigator.push(
+        context,
+        MaterialPageRoute<void>(
+          builder: (_) => ChapterReaderPage(record: record),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: Listenable.merge([
+      favoriteChanges,
+      readingChanges,
+      OfflineManager.instance,
+    ]),
+    builder: (context, _) => FutureBuilder<List<Object>>(
+      future: Future.wait<Object>([
+        FavoriteStore.all(),
+        ReadingStore.all(),
+        OfflineManager.instance.all(),
+      ]),
       builder: (context, snapshot) {
         if (!snapshot.hasData) {
           return const Center(child: CircularProgressIndicator());
         }
-        final items = snapshot.data!;
+        final favorites = List<FavoriteComic>.of(
+          snapshot.data![0] as List<FavoriteComic>,
+        );
+        final history = List<ReadingRecord>.of(
+          snapshot.data![1] as List<ReadingRecord>,
+        );
+        final downloads = List<OfflineChapter>.of(
+          snapshot.data![2] as List<OfflineChapter>,
+        );
+        if (alphabetical) {
+          favorites.sort((a, b) => a.title.compareTo(b.title));
+          history.sort((a, b) => a.title.compareTo(b.title));
+          downloads.sort((a, b) => a.comicTitle.compareTo(b.comicTitle));
+        }
+        final term = query.toLowerCase();
+        final visibleFavorites = favorites
+            .where((e) => e.title.toLowerCase().contains(term))
+            .toList();
+        final visibleHistory = history
+            .where((e) => e.title.toLowerCase().contains(term))
+            .toList();
+        final visibleDownloads = downloads
+            .where((e) => e.comicTitle.toLowerCase().contains(term))
+            .toList();
+        final count = [favorites.length, history.length, downloads.length][tab];
+        final empty = [
+          visibleFavorites.isEmpty,
+          visibleHistory.isEmpty,
+          visibleDownloads.isEmpty,
+        ][tab];
         return ListView(
-          padding: const EdgeInsets.all(24),
+          padding: const EdgeInsets.fromLTRB(20, 24, 20, 32),
           children: [
-            Text(
-              'Pustaka',
-              style: Theme.of(context).textTheme.headlineMedium
-                  ?.copyWith(fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 8),
-            const Text('Komik favoritmu tersimpan di perangkat ini.'),
-            const SizedBox(height: 20),
-            if (items.isEmpty)
-              const Text(
-                'Belum ada komik favorit. Simpan komik dari halaman detail.',
-              ),
-            for (final item in items)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: SizedBox(
-                  width: 48,
-                  height: 68,
-                  child: ComicCover(url: item.cover),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Pustaka',
+                        style: Theme.of(context).textTheme.headlineMedium
+                            ?.copyWith(fontWeight: FontWeight.w900),
+                      ),
+                      Text(
+                        '$count ${tab == 2 ? 'chapter' : 'komik'} tersimpan',
+                      ),
+                    ],
+                  ),
                 ),
-                title: Text(item.title),
-                subtitle: Text(item.id.startsWith(komikindoPrefix) ? 'KomikIndo' : 'Shinigami'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => ChapterListPage(
-                      id: item.id,
-                      title: item.title,
-                      cover: item.cover,
-                      description: item.description,
+                Image.asset(
+                  'assets/mora.png',
+                  width: 62,
+                  height: 72,
+                  semanticLabel: 'Mora',
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              onChanged: (value) => setState(() => query = value.trim()),
+              decoration: const InputDecoration(
+                labelText: 'Cari di pustaka',
+                prefixIcon: Icon(Icons.search),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              children: [
+                for (var i = 0; i < 3; i++)
+                  ChoiceChip(
+                    label: Text(['Favorit', 'Riwayat', 'Unduhan'][i]),
+                    selected: tab == i,
+                    onSelected: (_) => setState(() => tab = i),
+                  ),
+              ],
+            ),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: () => setState(() => alphabetical = !alphabetical),
+                icon: const Icon(Icons.sort),
+                label: Text(alphabetical ? 'Urut: Judul' : 'Urut: Terbaru'),
+              ),
+            ),
+            if (OfflineManager.instance.running)
+              ListTile(
+                title: Text(OfflineManager.instance.status),
+                subtitle: LinearProgressIndicator(
+                  value: OfflineManager.instance.total == 0
+                      ? null
+                      : OfflineManager.instance.done /
+                            OfflineManager.instance.total,
+                ),
+              ),
+            if (!OfflineManager.instance.running &&
+                OfflineManager.instance.remaining.isNotEmpty)
+              ListTile(
+                title: Text(OfflineManager.instance.status),
+                trailing: TextButton(
+                  onPressed: OfflineManager.instance.retry,
+                  child: const Text('Coba lagi'),
+                ),
+              ),
+            if (empty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 24),
+                child: Column(
+                  children: [
+                    Image.asset(
+                      'assets/mora.png',
+                      height: 125,
+                      semanticLabel: 'Mora',
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      query.isNotEmpty
+                          ? 'Tidak ada judul yang cocok.'
+                          : [
+                              'Belum ada favorit. Simpan komik yang kamu suka.',
+                              'Riwayat bacaanmu akan muncul di sini.',
+                              'Belum ada chapter yang diunduh.',
+                            ][tab],
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
+                ),
+              ),
+            if (tab == 0)
+              for (final item in visibleFavorites)
+                Card(
+                  child: ListTile(
+                    leading: SizedBox(
+                      width: 48,
+                      height: 68,
+                      child: ComicCover(url: item.cover),
+                    ),
+                    title: Text(item.title),
+                    subtitle: Text(
+                      item.id.startsWith(komikindoPrefix)
+                          ? 'KomikIndo'
+                          : 'Shinigami',
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => ChapterListPage(
+                          id: item.id,
+                          title: item.title,
+                          cover: item.cover,
+                          description: item.description,
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ),
+            if (tab == 1)
+              for (final item in visibleHistory)
+                Card(
+                  child: ListTile(
+                    leading: SizedBox(
+                      width: 48,
+                      height: 68,
+                      child: ComicCover(url: item.cover),
+                    ),
+                    title: Text(item.title),
+                    subtitle: Text(
+                      '${item.chapterLabel} · ${item.finished.length} chapter selesai',
+                    ),
+                    trailing: const Icon(Icons.play_circle_outline),
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => ChapterReaderPage(record: item),
+                      ),
+                    ),
+                  ),
+                ),
+            if (tab == 2)
+              for (final item in visibleDownloads)
+                Card(
+                  child: ListTile(
+                    leading: SizedBox(
+                      width: 48,
+                      height: 68,
+                      child: ComicCover(url: item.cover),
+                    ),
+                    title: Text(item.comicTitle),
+                    subtitle: Text(
+                      '${item.chapterLabel} · ${item.comicId.startsWith(komikindoPrefix) ? 'KomikIndo' : 'Shinigami'}',
+                    ),
+                    onTap: () => openOffline(item),
+                    trailing: IconButton(
+                      tooltip: 'Hapus unduhan',
+                      icon: const Icon(Icons.delete_outline),
+                      onPressed: () async {
+                        final yes = await showDialog<bool>(
+                          context: context,
+                          builder: (context) => AlertDialog(
+                            title: const Text('Hapus unduhan?'),
+                            content: Text(item.chapterLabel),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(context, false),
+                                child: const Text('Batal'),
+                              ),
+                              TextButton(
+                                onPressed: () => Navigator.pop(context, true),
+                                child: const Text('Hapus'),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (yes == true) {
+                          await OfflineManager.instance.remove(item);
+                        }
+                      },
+                    ),
+                  ),
+                ),
           ],
         );
       },
@@ -124,6 +357,218 @@ class ComicCover extends StatelessWidget {
   Widget build(BuildContext context) => url.startsWith('https://')
       ? CachedComicImage(url: url)
       : const ColoredBox(color: Color(0xff513a30));
+}
+
+class CoverHero extends StatefulWidget {
+  const CoverHero({super.key, required this.cover, required this.child});
+  final String cover;
+  final Widget child;
+  @override
+  State<CoverHero> createState() => _CoverHeroState();
+}
+
+class _CoverHeroState extends State<CoverHero> {
+  Color? dominant;
+  @override
+  void initState() {
+    super.initState();
+    loadColor();
+  }
+
+  @override
+  void didUpdateWidget(CoverHero old) {
+    super.didUpdateWidget(old);
+    if (old.cover != widget.cover) loadColor();
+  }
+
+  Future<void> loadColor() async {
+    final url = widget.cover;
+    try {
+      final uri = Uri.parse(url);
+      final file = await KomoraCache.instance.get(
+        uri,
+        headers: uri.host == 'cdn.shinigami.gg'
+            ? {}
+            : {'Referer': 'https://komikindo.sh/'},
+      );
+      final codec = await ui.instantiateImageCodec(
+        await file.readAsBytes(),
+        targetWidth: 32,
+        targetHeight: 32,
+      );
+      final frame = await codec.getNextFrame();
+      final bytes = await frame.image.toByteData(
+        format: ui.ImageByteFormat.rawRgba,
+      );
+      frame.image.dispose();
+      codec.dispose();
+      if (bytes == null) return;
+      final data = bytes.buffer.asUint8List(
+        bytes.offsetInBytes,
+        bytes.lengthInBytes,
+      );
+      final counts = <int, int>{};
+      for (var i = 0; i + 3 < data.length; i += 4) {
+        if (data[i + 3] < 128) continue;
+        final r = data[i] >> 5, g = data[i + 1] >> 5, b = data[i + 2] >> 5;
+        final key = (r << 6) | (g << 3) | b;
+        counts[key] = (counts[key] ?? 0) + 1;
+      }
+      if (counts.isEmpty || !mounted || url != widget.cover) return;
+      final key = counts.entries
+          .reduce((a, b) => a.value >= b.value ? a : b)
+          .key;
+      setState(
+        () => dominant = Color.fromARGB(
+          255,
+          ((key >> 6) & 7) * 32 + 16,
+          ((key >> 3) & 7) * 32 + 16,
+          (key & 7) * 32 + 16,
+        ),
+      );
+    } catch (_) {
+      if (mounted && url == widget.cover) setState(() => dominant = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final tint = dominant ?? colors.primary;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(24),
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Color.alphaBlend(
+              tint.withValues(alpha: .22),
+              colors.surfaceContainerHighest,
+            ),
+            colors.surfaceContainerHighest,
+          ],
+        ),
+      ),
+      child: widget.child,
+    );
+  }
+}
+
+class FloatingCover extends StatefulWidget {
+  const FloatingCover({super.key, required this.url});
+  final String url;
+  @override
+  State<FloatingCover> createState() => _FloatingCoverState();
+}
+
+class _FloatingCoverState extends State<FloatingCover>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController motion;
+  bool paused = false;
+  @override
+  void initState() {
+    super.initState();
+    motion = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 4),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    syncMotion();
+  }
+
+  void syncMotion() {
+    if (MediaQuery.disableAnimationsOf(context) || paused) {
+      motion.stop();
+    } else if (!motion.isAnimating) {
+      motion.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    motion.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      AnimatedBuilder(
+        animation: motion,
+        builder: (context, child) => Transform.translate(
+          offset: Offset(0, math.sin(motion.value * math.pi * 2) * 5),
+          child: child,
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(14),
+          child: SizedBox(
+            width: 150,
+            height: 210,
+            child: ComicCover(url: widget.url),
+          ),
+        ),
+      ),
+      IconButton(
+        tooltip: paused ? 'Putar animasi cover' : 'Jeda animasi cover',
+        onPressed: MediaQuery.disableAnimationsOf(context)
+            ? null
+            : () {
+                setState(() => paused = !paused);
+                syncMotion();
+              },
+        icon: Icon(paused ? Icons.play_arrow : Icons.pause, size: 18),
+      ),
+    ],
+  );
+}
+
+class ExpandableSynopsis extends StatefulWidget {
+  const ExpandableSynopsis({super.key, required this.text});
+  final String text;
+  @override
+  State<ExpandableSynopsis> createState() => _ExpandableSynopsisState();
+}
+
+class _ExpandableSynopsisState extends State<ExpandableSynopsis> {
+  bool expanded = false;
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final style = DefaultTextStyle.of(context).style;
+      final painter = TextPainter(
+        text: TextSpan(text: widget.text, style: style),
+        textDirection: Directionality.of(context),
+        maxLines: 4,
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout(maxWidth: constraints.maxWidth);
+      final long = painter.didExceedMaxLines;
+      painter.dispose();
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            widget.text,
+            maxLines: expanded ? null : 4,
+            overflow: expanded ? null : TextOverflow.ellipsis,
+          ),
+          if (long)
+            TextButton(
+              onPressed: () => setState(() => expanded = !expanded),
+              child: Text(
+                expanded ? 'Tampilkan lebih sedikit' : 'Baca selengkapnya',
+              ),
+            ),
+        ],
+      );
+    },
+  );
 }
 
 int readingPercentage(Set<String> finished, Set<String> available) =>
@@ -200,13 +645,22 @@ class ReadingStore {
     return operation;
   }
 
-  static Future<void> restore(List<ReadingRecord> imported, {required bool replace}) {
+  static Future<void> restore(
+    List<ReadingRecord> imported, {
+    required bool replace,
+  }) {
     final operation = _pending.then((_) async {
       final current = replace ? <ReadingRecord>[] : await all();
       final importedIds = imported.map((r) => r.id).toSet();
-      final merged = [...imported, ...current.where((r) => !importedIds.contains(r.id))];
+      final merged = [
+        ...imported,
+        ...current.where((r) => !importedIds.contains(r.id)),
+      ];
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(key, jsonEncode(merged.map((r) => r.toJson()).toList()));
+      await prefs.setString(
+        key,
+        jsonEncode(merged.map((r) => r.toJson()).toList()),
+      );
       readingChanges.value++;
     });
     _pending = operation.catchError((_) {});
@@ -232,14 +686,23 @@ class ChapterApi {
     Map<String, String>? params,
   ]) async {
     final uri = Uri.https('api.shinigami.io', path, params);
-    final file = await KomoraCache.instance.get(uri, ttl: const Duration(minutes: 15));
-    try { return jsonDecode(await file.readAsString()) as Map<String, dynamic>; }
-    catch (_) { await KomoraCache.instance.remove(uri); rethrow; }
+    final file = await KomoraCache.instance.get(
+      uri,
+      ttl: const Duration(minutes: 15),
+    );
+    try {
+      return jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+    } catch (_) {
+      await KomoraCache.instance.remove(uri);
+      rethrow;
+    }
   }
 
   Future<List<ChapterData>> list(String id) async {
     if (id.startsWith(komikindoPrefix)) {
-      return (await KomikIndo().chapters(id)).map((e) => ChapterData(e.id, e.number, e.title)).toList();
+      return (await KomikIndo().chapters(id))
+          .map((e) => ChapterData(e.id, e.number, e.title))
+          .toList();
     }
     final results = <ChapterData>[];
     String? cursor;
@@ -264,6 +727,8 @@ class ChapterApi {
   }
 
   Future<List<Uri>> pages(String id) async {
+    final local = await OfflineManager.instance.pages(id);
+    if (local != null) return local;
     if (id.startsWith(komikindoPrefix)) return KomikIndo().pages(id);
     final json = await request('/v1/chapter/detail/$id');
     final data = json['data'] as Map<String, dynamic>;
@@ -306,10 +771,11 @@ class _ChapterListPageState extends State<ChapterListPage> {
   void initState() {
     super.initState();
     chapters = api.list(widget.id);
-    details = (widget.id.startsWith(komikindoPrefix)
-        ? KomikIndo().details(widget.id)
-        : api.request('/v1/manga/detail/${widget.id}'))
-        .catchError((_) => <String, dynamic>{});
+    details =
+        (widget.id.startsWith(komikindoPrefix)
+                ? KomikIndo().details(widget.id)
+                : api.request('/v1/manga/detail/${widget.id}'))
+            .catchError((_) => <String, dynamic>{});
     FavoriteStore.all().then((items) {
       if (mounted) {
         setState(() {
@@ -362,6 +828,190 @@ class _ChapterListPageState extends State<ChapterListPage> {
       ),
     );
     if (mounted) setState(() {});
+  }
+
+  Future<void> downloadOptions(
+    List<ChapterData> items,
+    ReadingRecord? record,
+  ) async {
+    final choice = await showModalBottomSheet<int>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              title: const Text('Semua yang belum dibaca'),
+              onTap: () => Navigator.pop(context, 0),
+            ),
+            ListTile(
+              title: const Text('Semua chapter'),
+              onTap: () => Navigator.pop(context, 1),
+            ),
+            ListTile(
+              title: const Text('Pilih chapter sendiri'),
+              onTap: () => Navigator.pop(context, 2),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (choice == null || !mounted) return;
+    var selected = choice == 0
+        ? items
+              .where((c) => !(record?.finished.contains(c.id) ?? false))
+              .toList()
+        : List<ChapterData>.of(items);
+    if (choice == 2) {
+      final chosen = <String>{};
+      final count = TextEditingController();
+      final result = await showDialog<List<ChapterData>>(
+        context: context,
+        builder: (context) => StatefulBuilder(
+          builder: (context, update) => AlertDialog(
+            title: Text('Pilih chapter (${chosen.length})'),
+            content: SizedBox(
+              width: double.maxFinite,
+              height: 400,
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: count,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Jumlah dari chapter terlama',
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          final n = int.tryParse(count.text) ?? 0;
+                          update(() {
+                            chosen
+                              ..clear()
+                              ..addAll(
+                                items.reversed
+                                    .take(n.clamp(0, items.length))
+                                    .map((c) => c.id),
+                              );
+                          });
+                        },
+                        child: const Text('Pilih'),
+                      ),
+                    ],
+                  ),
+                  Expanded(
+                    child: ListView.builder(
+                      itemCount: items.length,
+                      itemBuilder: (context, i) => CheckboxListTile(
+                        value: chosen.contains(items[i].id),
+                        title: Text(items[i].label),
+                        onChanged: (value) => update(() {
+                          if (value == true) {
+                            chosen.add(items[i].id);
+                          } else {
+                            chosen.remove(items[i].id);
+                          }
+                        }),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Batal'),
+              ),
+              FilledButton(
+                onPressed: chosen.isEmpty
+                    ? null
+                    : () => Navigator.pop(
+                        context,
+                        items.where((c) => chosen.contains(c.id)).toList(),
+                      ),
+                child: const Text('Unduh'),
+              ),
+            ],
+          ),
+        ),
+      );
+      count.dispose();
+      if (result == null || !mounted) return;
+      selected = result;
+    }
+    if (selected.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Tidak ada chapter untuk diunduh.')),
+      );
+      return;
+    }
+    final downloads = selected.reversed
+        .map(
+          (c) => OfflineChapter(
+            comicId: widget.id,
+            comicTitle: widget.title,
+            cover: widget.cover,
+            description: widget.description,
+            chapterId: c.id,
+            chapterLabel: c.label,
+            number: c.number,
+          ),
+        )
+        .toList();
+    OfflineManager.instance.start(downloads);
+    if (!mounted) return;
+    showDialog<void>(
+      context: context,
+      builder: (context) => AnimatedBuilder(
+        animation: OfflineManager.instance,
+        builder: (context, _) {
+          final manager = OfflineManager.instance;
+          return AlertDialog(
+            title: Text(
+              manager.status.contains('tidak cukup')
+                  ? 'Ruang penyimpanan tidak cukup'
+                  : 'Unduhan chapter',
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(manager.status),
+                const SizedBox(height: 12),
+                LinearProgressIndicator(
+                  value: manager.total == 0
+                      ? null
+                      : manager.done / manager.total,
+                ),
+                const SizedBox(height: 8),
+                Text('${manager.done} / ${manager.total} chapter'),
+              ],
+            ),
+            actions: [
+              if (manager.running)
+                TextButton(
+                  onPressed: manager.cancel,
+                  child: const Text('Hentikan'),
+                ),
+              if (!manager.running && manager.remaining.isNotEmpty)
+                TextButton(
+                  onPressed: manager.retry,
+                  child: const Text('Coba lagi'),
+                ),
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Tutup'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
   }
 
   @override
@@ -419,26 +1069,11 @@ class _ChapterListPageState extends State<ChapterListPage> {
                     child: ListView(
                       padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
                       children: [
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.symmetric(
-                            vertical: 24,
-                            horizontal: 16,
-                          ),
-                          decoration: BoxDecoration(
-                            color: colors.surfaceContainerHighest,
-                            borderRadius: BorderRadius.circular(24),
-                          ),
+                        CoverHero(
+                          cover: widget.cover,
                           child: Column(
                             children: [
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(14),
-                                child: SizedBox(
-                                  width: 150,
-                                  height: 210,
-                                  child: ComicCover(url: widget.cover),
-                                ),
-                              ),
+                              FloatingCover(url: widget.cover),
                               const SizedBox(height: 18),
                               Text(
                                 widget.title,
@@ -449,7 +1084,6 @@ class _ChapterListPageState extends State<ChapterListPage> {
                               const SizedBox(height: 10),
                               Text(
                                 '${widget.id.startsWith(komikindoPrefix) ? 'KomikIndo' : 'Shinigami'}  ·  ${items.length} chapter',
-                                style: Theme.of(context).textTheme.bodyMedium,
                               ),
                               FutureBuilder<Map<String, dynamic>>(
                                 future: details,
@@ -471,18 +1105,36 @@ class _ChapterListPageState extends State<ChapterListPage> {
                                 },
                               ),
                               const SizedBox(height: 12),
-                              OutlinedButton.icon(
-                                onPressed: favoriteBusy ? null : toggleFavorite,
-                                icon: Icon(
-                                  favorite
-                                      ? Icons.bookmark
-                                      : Icons.bookmark_border,
-                                ),
-                                label: Text(
-                                  favorite
-                                      ? 'Tersimpan di favorit'
-                                      : 'Simpan ke favorit',
-                                ),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                alignment: WrapAlignment.center,
+                                children: [
+                                  OutlinedButton.icon(
+                                    onPressed: favoriteBusy
+                                        ? null
+                                        : toggleFavorite,
+                                    icon: Icon(
+                                      favorite
+                                          ? Icons.bookmark
+                                          : Icons.bookmark_border,
+                                    ),
+                                    label: Text(
+                                      favorite
+                                          ? 'Tersimpan di favorit'
+                                          : 'Simpan ke favorit',
+                                    ),
+                                  ),
+                                  FilledButton.tonalIcon(
+                                    onPressed:
+                                        items.isEmpty ||
+                                            OfflineManager.instance.running
+                                        ? null
+                                        : () => downloadOptions(items, record),
+                                    icon: const Icon(Icons.download),
+                                    label: const Text('Unduh'),
+                                  ),
+                                ],
                               ),
                             ],
                           ),
@@ -549,18 +1201,32 @@ class _ChapterListPageState extends State<ChapterListPage> {
                                 runSpacing: 4,
                                 children: [
                                   for (final genre in genres)
-                                    Chip(label: Text(genre)),
+                                    ActionChip(
+                                      label: Text(genre),
+                                      onPressed: () =>
+                                          openExploreGenre(context, genre),
+                                    ),
                                 ],
                               ),
                             );
                           },
                         ),
                         const SizedBox(height: 10),
-                        FutureBuilder<Map<String, dynamic>>(future: details, builder: (context, data) {
-                          final info = data.data?['data'] as Map<String, dynamic>?;
-                          final description = widget.description.isNotEmpty ? widget.description : (info?['description'] as String? ?? '');
-                          return Text(description.isEmpty ? 'Sinopsis belum tersedia.' : description);
-                        }),
+                        FutureBuilder<Map<String, dynamic>>(
+                          future: details,
+                          builder: (context, data) {
+                            final info =
+                                data.data?['data'] as Map<String, dynamic>?;
+                            final description = widget.description.isNotEmpty
+                                ? widget.description
+                                : (info?['description'] as String? ?? '');
+                            return ExpandableSynopsis(
+                              text: description.isEmpty
+                                  ? 'Sinopsis belum tersedia.'
+                                  : description,
+                            );
+                          },
+                        ),
                         const SizedBox(height: 28),
                         Text(
                           'Daftar chapter',
@@ -570,14 +1236,10 @@ class _ChapterListPageState extends State<ChapterListPage> {
                         const SizedBox(height: 8),
                         if (items.isEmpty) const Text('Belum ada chapter.'),
                         for (final chapter in items)
-                          ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            title: Text(chapter.label),
-                            subtitle:
-                                record?.finished.contains(chapter.id) == true
-                                ? const Text('Selesai dibaca')
-                                : null,
-                            trailing: const Icon(Icons.chevron_right),
+                          ChapterTile(
+                            chapter: chapter,
+                            finished:
+                                record?.finished.contains(chapter.id) == true,
                             onTap: () => open(chapter),
                           ),
                       ],
@@ -612,6 +1274,46 @@ class _ChapterListPageState extends State<ChapterListPage> {
   );
 }
 
+class ChapterTile extends StatelessWidget {
+  const ChapterTile({
+    super.key,
+    required this.chapter,
+    required this.finished,
+    required this.onTap,
+  });
+  final ChapterData chapter;
+  final bool finished;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: finished
+              ? colors.outlineVariant
+              : colors.primary.withValues(alpha: .75),
+        ),
+      ),
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+        title: Text(
+          chapter.label,
+          style: TextStyle(
+            color: finished ? colors.onSurfaceVariant : colors.primary,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        subtitle: finished ? const Text('Selesai dibaca') : null,
+        trailing: const Icon(Icons.chevron_right),
+        onTap: onTap,
+      ),
+    );
+  }
+}
+
 class ChapterReaderPage extends StatefulWidget {
   const ChapterReaderPage({super.key, required this.record});
   final ReadingRecord record;
@@ -624,18 +1326,23 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
   late int page;
   late ReadingRecord record;
   List<ChapterData> chapterList = [];
+  late Future<List<ChapterData>> chapterListFuture;
+  int readerGeneration = 0;
+  bool chapterListFailed = false;
   @override
   void initState() {
     super.initState();
     record = widget.record;
     page = record.page;
     pages = ChapterApi().pages(record.chapterId);
-    ChapterApi()
-        .list(record.id)
+    chapterListFuture = ChapterApi().list(record.id);
+    chapterListFuture
         .then((items) {
           if (mounted) setState(() => chapterList = items);
         })
-        .catchError((_) {});
+        .catchError((_) {
+          chapterListFailed = true;
+        });
   }
 
   Future<void> goToChapter(ChapterData chapter) async {
@@ -653,6 +1360,7 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
     setState(() {
       record = next;
       page = 0;
+      readerGeneration++;
       pages = ChapterApi().pages(next.chapterId);
     });
   }
@@ -700,16 +1408,52 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
         (chapter) => chapter.id == record.chapterId,
       );
       return ComicReader(
-        key: ValueKey(record.chapterId),
+        key: ValueKey(readerGeneration),
         title: record.chapterLabel,
+        chapterId: record.chapterId,
         pages: snapshot.data ?? [],
         initialPage: page,
-        onPageChanged: (value) {
+        onChapterPosition: (chapter, value) {
           page = value;
+          record = ReadingRecord(
+            id: record.id,
+            title: record.title,
+            cover: record.cover,
+            chapterId: chapter.id,
+            chapterLabel: chapter.title,
+            page: value,
+            finished: {...record.finished},
+          );
+          save();
+          if (mounted) setState(() {});
+        },
+        onChapterFinished: (chapter) {
+          record.finished.add(chapter.id);
           save();
         },
-        onFinish: () {
-          save(finish: true);
+        loadNextChapter: (currentId) async {
+          if (chapterListFailed) {
+            chapterListFailed = false;
+            chapterListFuture = ChapterApi().list(record.id);
+          }
+          late List<ChapterData> all;
+          try {
+            all = await chapterListFuture;
+          } catch (_) {
+            chapterListFailed = true;
+            rethrow;
+          }
+          if (mounted && chapterList != all) {
+            setState(() => chapterList = all);
+          }
+          final index = all.indexWhere((chapter) => chapter.id == currentId);
+          if (index <= 0) return null;
+          final next = all[index - 1];
+          return ReaderChapter(
+            id: next.id,
+            title: next.label,
+            pages: await ChapterApi().pages(next.id),
+          );
         },
         onPreviousChapter:
             chapterIndex >= 0 && chapterIndex + 1 < chapterList.length

@@ -9,6 +9,7 @@ import 'cache.dart';
 import 'chapters.dart';
 import 'updater.dart';
 import 'backup.dart';
+import 'offline.dart';
 
 class KomoraSettings extends StatefulWidget {
   const KomoraSettings({super.key, required this.prefs, required this.appearance, required this.mode, required this.onMode, required this.updates, required this.onUpdatePreferenceChanged});
@@ -104,6 +105,8 @@ class _KomoraSettingsState extends State<KomoraSettings> {
       ]),
       const SizedBox(height: 24), section(context, [Text('Penyimpanan & riwayat', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
       const SizedBox(height: 12), FutureBuilder<int>(future: cacheSize, builder: (context, data) => Text(data.hasData ? 'Cache: ${(data.data! / 1000000).toStringAsFixed(1)} / 300 MB' : 'Menghitung cache...')),
+      const SizedBox(height: 8), FutureBuilder<int>(future: OfflineManager.instance.size(), builder: (context, data) => Text(data.hasData ? 'Unduhan offline: ${(data.data! / 1000000).toStringAsFixed(1)} MB' : 'Menghitung unduhan...')),
+      TextButton(onPressed: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => Scaffold(appBar: AppBar(title: const Text('Unduhan')), body: const FavoritesPage(initialTab: 2)))), child: const Text('Kelola unduhan')),
       const SizedBox(height: 8), Wrap(spacing: 8, children: [OutlinedButton.icon(onPressed: working ? null : clearCache, icon: const Icon(Icons.delete_outline), label: const Text('Hapus cache')),
         OutlinedButton.icon(onPressed: working ? null : backup, icon: const Icon(Icons.upload_file), label: const Text('Backup riwayat')),
         OutlinedButton.icon(onPressed: working ? null : restore, icon: const Icon(Icons.restore), label: const Text('Restore riwayat'))]),
