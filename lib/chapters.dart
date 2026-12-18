@@ -576,10 +576,11 @@ int readingPercentage(Set<String> finished, Set<String> available) =>
           .round();
 
 class ChapterData {
-  const ChapterData(this.id, this.number, this.title, {this.releaseDate});
+  const ChapterData(this.id, this.number, this.title, {this.releaseDate, this.releaseText});
   final String id, title;
   final num number;
   final DateTime? releaseDate;
+  final String? releaseText;
   factory ChapterData.fromJson(Map<String, dynamic> value) => ChapterData(
     value['chapter_id'] as String,
     value['chapter_number'] as num,
@@ -741,7 +742,7 @@ class ChapterApi {
   Future<List<ChapterData>> list(String id) async {
     if (id.startsWith(komikindoPrefix)) {
       return (await KomikIndo().chapters(id))
-          .map((e) => ChapterData(e.id, e.number, e.title, releaseDate: e.releaseDate))
+          .map((e) => ChapterData(e.id, e.number, e.title, releaseDate: e.releaseDate, releaseText: e.releaseText))
           .toList();
     }
     final results = <ChapterData>[];
@@ -1360,6 +1361,7 @@ class ChapterTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final releaseLabel = chapter.releaseDate != null ? formatChapterDate(chapter.releaseDate!) : chapter.releaseText;
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       decoration: BoxDecoration(
@@ -1383,8 +1385,8 @@ class ChapterTile extends StatelessWidget {
         ),
         subtitle: finished ? const Text('Selesai dibaca') : progress == null ? null : Text('Sedang dibaca · $progress%'),
         trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-          if (chapter.releaseDate != null) ...[
-            ConstrainedBox(constraints: const BoxConstraints(maxWidth: 140), child: Text(formatChapterDate(chapter.releaseDate!), maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant))),
+          if (releaseLabel != null && releaseLabel.isNotEmpty) ...[
+            ConstrainedBox(constraints: const BoxConstraints(maxWidth: 140), child: Text(releaseLabel, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant))),
             const SizedBox(width: 4),
           ],
           const Icon(Icons.chevron_right),

@@ -6,6 +6,13 @@ import 'package:komora/dashboard.dart';
 import 'package:komora/liquid_nav.dart';
 
 void main() {
+  testWidgets('chapter menampilkan waktu relatif sumber', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: ChapterTile(
+      chapter: const ChapterData('1', 1, '', releaseText: '2 jam yang lalu'), finished: false, onTap: () {},
+    ))));
+    expect(find.text('2 jam yang lalu'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('tanggal chapter ditampilkan di kanan tanpa meluap', (tester) async {
     tester.view.physicalSize = const Size(320, 640);
     tester.view.devicePixelRatio = 1;

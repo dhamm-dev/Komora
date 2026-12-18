@@ -9,6 +9,15 @@ void main() {
     </ul>''');
     expect(chapters.first.releaseDate, DateTime.parse('2026-12-14T10:00:00Z'));
     expect(chapters.last.releaseDate, isNull);
+    expect(chapters.last.releaseText, '5 tahun yang lalu');
+  });
+  test('waktu relatif dibaca dari chapter masing-masing', () {
+    final chapters = KomikIndo.parseChapters('''<ul>
+      <li><span class="lchx"><a href="https://komikindo.sh/a/">Chapter 2</a></span><span class="dt"><a> 2 jam yang lalu </a></span></li>
+      <li><span class="lchx"><a href="https://komikindo.sh/b/">Chapter 1</a></span><span class="dt"><a>3 hari yang lalu</a></span></li>
+      <li><span class="lchx"><a href="https://komikindo.sh/c/">Chapter 0</a></span></li>
+    </ul>''');
+    expect(chapters.map((chapter) => chapter.releaseText), ['2 jam yang lalu', '3 hari yang lalu', null]);
   });
   test('sinopsis rapi, status dan rating diambil dari sumber', () {
     final result = KomikIndo.parseDetails('<span><b>Status:</b> Berjalan</span><i itemprop="ratingValue">9.49</i><div id="sinopsis"><div itemprop="description"><p>  Cerita   pertama  </p><p> Paragraf    kedua </p></div></div>');
