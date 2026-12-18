@@ -245,9 +245,7 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
             );
           },
         )),
-        Positioned(bottom: 0, left: 20, right: 20, child: Material(
-          elevation: 2, borderRadius: BorderRadius.circular(14), color: colors.surfaceContainerHigh,
-          child: InkWell(onTap: widget.onSearch, borderRadius: BorderRadius.circular(14), child: const Padding(padding: EdgeInsets.all(16), child: Row(children: [Icon(Icons.search), SizedBox(width: 10), Expanded(child: Text('Cari judul komik', maxLines: 1, overflow: TextOverflow.ellipsis))]))))),
+        Positioned(bottom: 0, left: 20, right: 20, child: KomoraSearchBox(onTap: widget.onSearch)),
         ]),
         const SizedBox(height: 28),
         Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: sectionTitle(context, 'Lanjutkan membaca', icon: Icons.menu_book_rounded)),
@@ -521,6 +519,56 @@ class ReadingShelfCard extends StatelessWidget {
   }
 }
 
+class KomoraSearchBox extends StatelessWidget {
+  const KomoraSearchBox({super.key, this.controller, this.onChanged, this.onTap, this.autofocus = false});
+  final TextEditingController? controller;
+  final ValueChanged<String>? onChanged;
+  final VoidCallback? onTap;
+  final bool autofocus;
+  @override Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final border = OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide(color: colors.outlineVariant));
+    final decoration = InputDecoration(
+      hintText: 'Cari judul komik',
+      hintStyle: TextStyle(color: colors.onSurfaceVariant),
+      filled: true, fillColor: colors.surfaceContainerHigh,
+      contentPadding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
+      border: border, enabledBorder: border,
+      focusedBorder: border.copyWith(borderSide: BorderSide(color: colors.primary, width: 1.5)),
+      prefixIcon: Padding(padding: const EdgeInsets.all(8), child: CircleAvatar(
+        backgroundColor: colors.primaryContainer, child: Icon(Icons.search_rounded, color: colors.onPrimaryContainer, size: 21))),
+      suffixIcon: controller == null ? _CatEars(color: colors.primary.withValues(alpha: .65)) : ValueListenableBuilder<TextEditingValue>(
+        valueListenable: controller!, builder: (context, value, _) => value.text.isEmpty
+          ? _CatEars(color: colors.primary.withValues(alpha: .65))
+          : IconButton(tooltip: 'Hapus pencarian', onPressed: () { controller!.clear(); onChanged?.call(''); }, icon: const Icon(Icons.close_rounded))),
+    );
+    if (controller != null) {
+      return TextField(controller: controller, autofocus: autofocus,
+        textInputAction: TextInputAction.search, onChanged: onChanged, decoration: decoration);
+    }
+    return Semantics(button: true, label: 'Cari judul komik', child: InkWell(onTap: onTap, borderRadius: BorderRadius.circular(18),
+      child: IgnorePointer(child: TextField(decoration: decoration))));
+  }
+}
+
+class _CatEars extends StatelessWidget {
+  const _CatEars({required this.color});
+  final Color color;
+  @override Widget build(BuildContext context) => Center(widthFactor: 1, child: CustomPaint(
+    size: const Size(22, 18), painter: _CatEarsPainter(color)));
+}
+
+class _CatEarsPainter extends CustomPainter {
+  _CatEarsPainter(this.color);
+  final Color color;
+  @override void paint(Canvas canvas, Size size) {
+    final path = Path()..moveTo(2, 15)..lineTo(4, 3)..lineTo(9, 7)
+      ..quadraticBezierTo(11, 6, 13, 7)..lineTo(18, 3)..lineTo(20, 15);
+    canvas.drawPath(path, Paint()..color = color..style = PaintingStyle.stroke..strokeWidth = 1.8..strokeCap = StrokeCap.round..strokeJoin = StrokeJoin.round);
+  }
+  @override bool shouldRepaint(_CatEarsPainter oldDelegate) => oldDelegate.color != color;
+}
+
 class ExplorePage extends StatefulWidget {
   const ExplorePage({super.key, this.autoFocusSearch = false});
   final bool autoFocusSearch;
@@ -625,19 +673,10 @@ class _ExplorePageState extends State<ExplorePage> {
     SliverPadding(padding: const EdgeInsets.fromLTRB(20, 20, 20, 0), sliver: SliverToBoxAdapter(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       sectionTitle(context, 'Jelajah', icon: Icons.explore_outlined),
       const SizedBox(height: 16),
-      TextField(
+      KomoraSearchBox(
         controller: controller,
         autofocus: widget.autoFocusSearch,
-        textInputAction: TextInputAction.search,
         onChanged: search,
-        decoration: InputDecoration(
-          labelText: 'Cari judul komik',
-          suffixIcon: IconButton(
-            onPressed: () { controller.clear(); search(''); },
-            icon: const Icon(Icons.clear),
-            tooltip: 'Hapus pencarian',
-          ),
-        ),
       ),
       const SizedBox(height: 12),
       SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
@@ -656,10 +695,10 @@ class _ExplorePageState extends State<ExplorePage> {
       SliverPadding(padding: const EdgeInsets.symmetric(horizontal: 20), sliver: SliverGrid(
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: MediaQuery.sizeOf(context).width < 700 ? 3 : (MediaQuery.sizeOf(context).width < 1000 ? 4 : 5),
-          mainAxisExtent: 250, crossAxisSpacing: 12, mainAxisSpacing: 16),
+          mainAxisExtent: 210 + MediaQuery.textScalerOf(context).scale(36), crossAxisSpacing: 12, mainAxisSpacing: 16),
         delegate: SliverChildBuilderDelegate((context, i) => InkWell(onTap: () => openManga(context, items[i]), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(child: ClipRRect(borderRadius: BorderRadius.circular(14), child: Stack(fit: StackFit.expand, children: [Cover(url: items[i].cover), Positioned(top: 6, right: 6, child: SourceBadge(source: items[i].source))]))),
-          const SizedBox(height: 6), Text(items[i].title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.bold)),
+          const SizedBox(height: 6), SizedBox(height: MediaQuery.textScalerOf(context).scale(36), child: Text(items[i].title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, height: 1.2, fontWeight: FontWeight.bold))),
         ])), childCount: items.length))),
       SliverPadding(padding: const EdgeInsets.fromLTRB(20, 20, 20, 104), sliver: SliverToBoxAdapter(child: Column(children: [
         if (loading) const Padding(padding: EdgeInsets.all(16), child: Center(child: MoraLoading())),

@@ -113,12 +113,18 @@ class _KomoraSettingsState extends State<KomoraSettings> {
       const SizedBox(height: 16), const Text('Latar belakang'),
       Wrap(spacing: 8, children: [for (final item in [(BackgroundStyle.defaults, 'Default'), (BackgroundStyle.oled, 'OLED'), (BackgroundStyle.midnight, 'Midnight')])
         ChoiceChip(label: Text(item.$2), selected: appearance.background == item.$1, onSelected: (_) => appearance.setBackground(item.$1))]),
-      if (appearance.background == BackgroundStyle.defaults) RadioGroup<ThemeMode>(groupValue: widget.mode, onChanged: (v) { if (v != null) widget.onMode(v); }, child: Column(children: [
-        for (final item in [(ThemeMode.system, 'Ikuti sistem'), (ThemeMode.light, 'Terang'), (ThemeMode.dark, 'Gelap')]) RadioListTile<ThemeMode>(value: item.$1, title: Text(item.$2)),
-      ])),
-      ]),
-      SwitchListTile(title: const Text('Gerakan otomatis banner dan cover'), value: widget.prefs.getBool('motion_enabled') ?? true,
+      if (appearance.background == BackgroundStyle.defaults) ...[
+        const SizedBox(height: 12), const Text('Mode tema'), const SizedBox(height: 8),
+        SingleChildScrollView(scrollDirection: Axis.horizontal, child: SegmentedButton<ThemeMode>(
+          segments: const [
+            ButtonSegment(value: ThemeMode.system, label: Text('Sistem'), icon: Icon(Icons.brightness_auto_outlined)),
+            ButtonSegment(value: ThemeMode.light, label: Text('Terang'), icon: Icon(Icons.light_mode_outlined)),
+            ButtonSegment(value: ThemeMode.dark, label: Text('Gelap'), icon: Icon(Icons.dark_mode_outlined)),
+          ], selected: {widget.mode}, onSelectionChanged: (value) => widget.onMode(value.first))),
+      ],
+      SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Gerakan otomatis banner dan cover'), value: widget.prefs.getBool('motion_enabled') ?? true,
         onChanged: (value) async { await widget.prefs.setBool('motion_enabled', value); if (mounted) setState(() {}); }),
+      ]),
       const SizedBox(height: 24), section(context, [
         Text('Notifikasi', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
         SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Chapter baru favorit'),
@@ -135,17 +141,17 @@ class _KomoraSettingsState extends State<KomoraSettings> {
         OutlinedButton.icon(onPressed: working ? null : backup, icon: const Icon(Icons.upload_file), label: const Text('Backup riwayat')),
         OutlinedButton.icon(onPressed: working ? null : restore, icon: const Icon(Icons.restore), label: const Text('Restore riwayat'))]),
       ]),
-      const SizedBox(height: 24), section(context, [UpdatePanel(service: widget.updates)]),
+      const SizedBox(height: 24), section(context, [UpdatePanel(service: widget.updates),
+      SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Unduh otomatis pembaruan'), subtitle: const Text('Saat Komora terbuka, unduh versi terbaru. Pemasangan tetap perlu konfirmasi.'), value: auto,
+        onChanged: (v) async { await widget.prefs.setBool('auto_update_download', v); if (mounted) { setState(() {}); if (v) widget.onUpdatePreferenceChanged(); } }),
+      if (auto) SingleChildScrollView(scrollDirection: Axis.horizontal, child: SegmentedButton<bool>(
+        segments: const [ButtonSegment(value: true, label: Text('Wi-Fi saja')), ButtonSegment(value: false, label: Text('Wi-Fi & seluler'))],
+        selected: {wifiOnly}, onSelectionChanged: (selection) async { await widget.prefs.setBool('auto_update_wifi_only', selection.first); if (mounted) { setState(() {}); widget.onUpdatePreferenceChanged(); } })),
+      ]),
       const SizedBox(height: 32), Center(child: Image.asset('assets/mora_tentang.webp', height: 160, semanticLabel: 'Mora, teman baca Komora')),
       const SizedBox(height: 12), FutureBuilder<String>(future: version, builder: (context, snapshot) => Center(child: Text('Komora App v${snapshot.data ?? '...'}', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)))),
       const Center(child: Text('Powered by dhamm-dev')), const SizedBox(height: 12),
       const Text('Komora adalah ruang untuk menikmati cerita dari berbagai sumber. Mora, gadis kucing yang penasaran, menemanimu menemukan bacaan berikutnya.', textAlign: TextAlign.center),
-      const SizedBox(height: 24), SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Unduh otomatis pembaruan'), subtitle: const Text('Saat Komora terbuka, unduh versi terbaru. Pemasangan tetap perlu konfirmasi.'), value: auto,
-        onChanged: (v) async { await widget.prefs.setBool('auto_update_download', v); if (mounted) { setState(() {}); if (v) widget.onUpdatePreferenceChanged(); } }),
-      if (auto) RadioGroup<bool>(groupValue: wifiOnly, onChanged: (value) async { if (value != null) { await widget.prefs.setBool('auto_update_wifi_only', value); if (mounted) { setState(() {}); widget.onUpdatePreferenceChanged(); } } }, child: const Column(children: [
-        RadioListTile<bool>(value: true, title: Text('Wi-Fi saja')),
-        RadioListTile<bool>(value: false, title: Text('Wi-Fi dan data seluler')),
-      ])),
     ]);
   }
 }

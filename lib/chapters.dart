@@ -266,17 +266,17 @@ class _FavoritesPageState extends State<FavoritesPage> {
               for (final item in visibleFavorites)
                 Card(
                   child: ListTile(
-                    leading: SizedBox(
-                      width: 48,
-                      height: 68,
+                    leading: ClipRRect(borderRadius: BorderRadius.circular(8), child: SizedBox(
+                      width: 56,
+                      height: 72,
                       child: ComicCover(url: item.cover),
-                    ),
-                    title: Text(item.title),
-                    subtitle: Text(
+                    )),
+                    title: Text(item.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+                    subtitle: Align(alignment: Alignment.centerLeft, child: LibrarySourceLabel(
                       item.id.startsWith(komikindoPrefix)
                           ? 'KomikIndo'
                           : 'Shinigami',
-                    ),
+                    )),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () => Navigator.push(
                       context,
@@ -295,12 +295,12 @@ class _FavoritesPageState extends State<FavoritesPage> {
               for (final item in visibleHistory)
                 Card(
                   child: ListTile(
-                    leading: SizedBox(
-                      width: 48,
-                      height: 68,
+                    leading: ClipRRect(borderRadius: BorderRadius.circular(8), child: SizedBox(
+                      width: 56,
+                      height: 72,
                       child: ComicCover(url: item.cover),
-                    ),
-                    title: Text(item.title),
+                    )),
+                    title: Text(item.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
                     subtitle: Text(
                       '${item.chapterLabel} · ${item.finished.length} chapter selesai',
                     ),
@@ -318,12 +318,12 @@ class _FavoritesPageState extends State<FavoritesPage> {
               for (final item in visibleDownloads)
                 Card(
                   child: ListTile(
-                    leading: SizedBox(
-                      width: 48,
-                      height: 68,
+                    leading: ClipRRect(borderRadius: BorderRadius.circular(8), child: SizedBox(
+                      width: 56,
+                      height: 72,
                       child: ComicCover(url: item.cover),
-                    ),
-                    title: Text(item.comicTitle),
+                    )),
+                    title: Text(item.comicTitle, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
                     subtitle: Text(
                       '${item.chapterLabel} · ${item.comicId.startsWith(komikindoPrefix) ? 'KomikIndo' : 'Shinigami'}',
                     ),
@@ -362,6 +362,16 @@ class _FavoritesPageState extends State<FavoritesPage> {
         );
       },
     ),
+  );
+}
+
+class LibrarySourceLabel extends StatelessWidget {
+  const LibrarySourceLabel(this.source, {super.key});
+  final String source;
+  @override Widget build(BuildContext context) => Container(
+    margin: const EdgeInsets.only(top: 4), padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+    decoration: BoxDecoration(color: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: .55), borderRadius: BorderRadius.circular(6)),
+    child: Text(source, maxLines: 1, style: Theme.of(context).textTheme.labelSmall),
   );
 }
 
@@ -452,7 +462,7 @@ class _CoverHeroState extends State<CoverHero> {
     final tint = dominant ?? colors.primary;
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
+    padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 16),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(24),
         gradient: LinearGradient(
@@ -1141,7 +1151,7 @@ class _ChapterListPageState extends State<ChapterListPage> {
                           child: Column(
                             children: [
                               FloatingCover(url: widget.cover),
-                              const SizedBox(height: 18),
+                              const SizedBox(height: 12),
                               Text(
                                 widget.title,
                                 textAlign: TextAlign.center,
@@ -1301,13 +1311,13 @@ class _ChapterListPageState extends State<ChapterListPage> {
                           if (data.data == null || data.data!.isEmpty) return const SizedBox.shrink();
                           return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                             const SizedBox(height: 24), Text('Komik Serupa', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
-                            const SizedBox(height: 12), SizedBox(height: 225, child: ListView.separated(scrollDirection: Axis.horizontal,
+                            const SizedBox(height: 12), SizedBox(height: 158 + MediaQuery.textScalerOf(context).scale(48), child: ListView.separated(scrollDirection: Axis.horizontal,
                               itemCount: data.data!.length, separatorBuilder: (_, _) => const SizedBox(width: 12),
                               itemBuilder: (context, i) { final item = data.data![i]; return SizedBox(width: 110, child: InkWell(
                                 onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ChapterListPage(id: item.id, title: item.title, cover: item.cover, description: item.description))),
                                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [ClipRRect(borderRadius: BorderRadius.circular(10),
                                   child: SizedBox(width: 110, height: 150, child: ComicCover(url: item.cover))), const SizedBox(height: 4),
-                                  Text(item.title, maxLines: 2, overflow: TextOverflow.ellipsis), Text(item.id.startsWith(komikindoPrefix) ? 'KomikIndo' : 'Shinigami', style: Theme.of(context).textTheme.labelSmall)]))); })),
+                                  SizedBox(height: MediaQuery.textScalerOf(context).scale(32), child: Text(item.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, height: 1.2))), Text(item.id.startsWith(komikindoPrefix) ? 'KomikIndo' : 'Shinigami', maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.labelSmall)]))); })),
                           ]);
                         }),
                         const SizedBox(height: 28),
