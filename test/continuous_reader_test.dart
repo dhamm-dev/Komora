@@ -27,6 +27,52 @@ class _FakePageState extends State<FakePage> {
 }
 
 void main() {
+  testWidgets('halaman jauh tidak dimuat sampai mendekati area baca', (tester) async {
+    final built = <String>{};
+    final pages = List.generate(100, (i) => Uri.https('example.com', '/page$i'));
+    await tester.pumpWidget(MaterialApp(home: ComicReader(chapterId: 'a', title: 'Chapter 1', pages: pages,
+      pageBuilder: (uri, loaded) { built.add(uri.path); return FakePage(label: uri.path, onLoaded: loaded); },
+    )));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(built.length, lessThan(10));
+    expect(built, isNot(contains('/page99')));
+    await tester.drag(find.byType(SingleChildScrollView), const Offset(0, -600));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump();
+    expect(built, contains('/page3'));
+  });
+  testWidgets('lanjut membaca membuka halaman yang tersimpan tanpa memuat semua halaman sebelumnya', (tester) async {
+    final built = <String>{};
+    final pages = List.generate(60, (i) => Uri.https('example.com', '/page$i'));
+    await tester.pumpWidget(MaterialApp(home: ComicReader(chapterId: 'a', title: 'Chapter 1', pages: pages, initialPage: 40,
+      pageBuilder: (uri, loaded) { built.add(uri.path); return FakePage(label: uri.path, onLoaded: loaded); },
+    )));
+    await tester.pump(); await tester.pump(const Duration(milliseconds: 100)); await tester.pump();
+    expect(built, contains('/page40'));
+    expect(built.length, lessThan(12));
+    expect(built, isNot(contains('/page0')));
+    expect(tester.getTopLeft(find.text('/page40')).dy, inInclusiveRange(0, 600));
+  });
+  testWidgets('halaman yang jauh dilepas dan dapat dimuat lagi saat kembali', (tester) async {
+    final pages = List.generate(30, (i) => Uri.https('example.com', '/page$i'));
+    await tester.pumpWidget(MaterialApp(home: ComicReader(chapterId: 'a', title: 'Chapter 1', pages: pages,
+      pageBuilder: (uri, loaded) => FakePage(label: uri.path, onLoaded: loaded),
+    )));
+    await tester.pump(); await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('/page0', skipOffstage: false), findsOneWidget);
+    for (var i = 0; i < 8; i++) {
+      await tester.drag(find.byType(SingleChildScrollView), const Offset(0, -500));
+      await tester.pump(const Duration(milliseconds: 100)); await tester.pump();
+    }
+    expect(find.text('/page0', skipOffstage: false), findsNothing);
+    for (var i = 0; i < 8; i++) {
+      await tester.drag(find.byType(SingleChildScrollView), const Offset(0, 500));
+      await tester.pump(const Duration(milliseconds: 100)); await tester.pump();
+    }
+    expect(find.text('/page0', skipOffstage: false), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('progres bertambah di dalam halaman panjang', (tester) async {
     final progress = <int>[];
     await tester.pumpWidget(MaterialApp(home: ComicReader(chapterId: 'a', title: 'Chapter 1', pages: [Uri.https('example.com', '/page')],

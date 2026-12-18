@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart' show setEquals;
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -40,6 +41,9 @@ class _ComicReaderState extends State<ComicReader> {
   final Map<String, GlobalKey> pageKeys = {};
   final Set<String> lastLoaded = {}, completed = {};
   final Set<String> loadedPages = {};
+  final Set<String> activePages = {}, readyPages = {};
+  final Map<String, double> pageHeights = {};
+  Timer? windowTimer, positionTimer;
   late final List<ReaderChapter> chapters;
   int currentChapter = 0;
   bool needsRestore = true, controls = false, loadingNext = false, noNext = false, nextError = false;
@@ -57,6 +61,9 @@ class _ComicReaderState extends State<ComicReader> {
     super.initState();
     chapters = [ReaderChapter(id: widget.chapterId, title: widget.title, pages: widget.pages)];
     current = widget.pages.isEmpty ? 0 : widget.initialPage.clamp(0, widget.pages.length - 1);
+    for (var i = (current - 2).clamp(0, widget.pages.length); i < widget.pages.length && i <= current + 2; i++) {
+      activePages.add(pageKey(0, i));
+    }
     restoring = current > 0;
     pageController = PageController(initialPage: current);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
@@ -64,6 +71,8 @@ class _ComicReaderState extends State<ComicReader> {
   @override void dispose() {
     noticeTimer?.cancel();
     lockNoticeTimer?.cancel();
+    windowTimer?.cancel();
+    positionTimer?.cancel();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     pageController.dispose(); scrollController.dispose(); super.dispose();
   }
@@ -80,14 +89,20 @@ class _ComicReaderState extends State<ComicReader> {
   }
   void pageLoaded(int chapter, int page) {
     final segment = chapters[chapter];
-    loadedPages.add(pageKey(chapter, page));
+    final key = pageKey(chapter, page);
+    loadedPages.add(key);
+    final wasReady = readyPages.contains(key);
+    readyPages.add(key);
+    if (!wasReady && pageHeights.containsKey(key) && mounted) setState(() {});
+    schedulePageWindow();
     if (restoring) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !restoring) return;
         final target = pageKeys[pageKey(currentChapter, current)]?.currentContext;
-        if (target != null) Scrollable.ensureVisible(target, duration: Duration.zero);
-        final precedingLoaded = List.generate(current, (i) => pageKey(currentChapter, i)).every(loadedPages.contains);
-        if (precedingLoaded && loadedPages.contains(pageKey(currentChapter, current))) restoring = false;
+        if (target != null && readyPages.contains(pageKey(currentChapter, current))) {
+          Scrollable.ensureVisible(target, duration: Duration.zero);
+          restoring = false;
+        }
       });
     }
     if (page != segment.pages.length - 1 || !lastLoaded.add(segment.id)) return;
@@ -97,16 +112,57 @@ class _ComicReaderState extends State<ComicReader> {
       else if (chapter == currentChapter && current == segment.pages.length - 1) { markFinished(segment); }
     });
   }
+  void schedulePageWindow() {
+    if (windowTimer?.isActive == true) return;
+    windowTimer = Timer(const Duration(milliseconds: 80), () {
+      if (!mounted || direction != ReadingDirection.vertical || !scrollController.hasClients) return;
+      final viewport = context.findRenderObject();
+      if (viewport is! RenderBox) return;
+      final top = viewport.localToGlobal(Offset.zero).dy;
+      final bottom = top + viewport.size.height;
+      final keys = <String>[];
+      var first = -1, last = -1;
+      for (var c = 0; c < chapters.length; c++) {
+        for (var p = 0; p < chapters[c].pages.length; p++) {
+          final key = pageKey(c, p);
+          keys.add(key);
+          final box = pageKeys[key]?.currentContext?.findRenderObject();
+          if (box is! RenderBox || !box.attached || !box.hasSize) continue;
+          if (readyPages.contains(key) && box.size.height > 0) pageHeights[key] = box.size.height;
+          final y = box.localToGlobal(Offset.zero).dy;
+          if (y < bottom && y + box.size.height > top) {
+            if (first < 0) first = keys.length - 1;
+            last = keys.length - 1;
+          }
+        }
+      }
+      if (first < 0) return;
+      final next = keys.sublist((first - 2).clamp(0, keys.length), (last + 3).clamp(0, keys.length)).toSet();
+      if (restoring) next.add(pageKey(currentChapter, current));
+      if (setEquals(next, activePages)) return;
+      readyPages.removeWhere((key) => !next.contains(key));
+      setState(() { activePages..clear()..addAll(next); });
+    });
+  }
+  void schedulePositionUpdate() {
+    if (positionTimer?.isActive == true) return;
+    positionTimer = Timer(const Duration(milliseconds: 80), () {
+      if (mounted) updateVerticalPosition();
+    });
+  }
   void updateVerticalPosition() {
     if (direction != ReadingDirection.vertical || !scrollController.hasClients || restoring) return;
     final viewport = context.findRenderObject();
     if (viewport is! RenderBox) return;
     final cutoff = viewport.localToGlobal(Offset.zero).dy + 160;
     int? foundChapter, foundPage;
-    for (var c = 0; c < chapters.length; c++) {
+    chaptersLoop: for (var c = 0; c < chapters.length; c++) {
       for (var p = 0; p < chapters[c].pages.length; p++) {
         final box = pageKeys[pageKey(c, p)]?.currentContext?.findRenderObject();
-        if (box is RenderBox && box.attached && box.localToGlobal(Offset.zero).dy <= cutoff) { foundChapter = c; foundPage = p; }
+        if (box is RenderBox && box.attached) {
+          if (box.localToGlobal(Offset.zero).dy > cutoff) break chaptersLoop;
+          foundChapter = c; foundPage = p;
+        }
       }
     }
     if (foundChapter == null || foundPage == null) return;
@@ -139,6 +195,7 @@ class _ComicReaderState extends State<ComicReader> {
         else if (next.pages.isEmpty || chapters.any((c) => c.id == next.id)) { nextError = true; }
         else { chapters.add(next); }
       });
+      schedulePageWindow();
       if (noNext) updateVerticalPosition();
     } catch (_) { if (mounted) setState(() => nextError = true); }
     finally { if (mounted) setState(() => loadingNext = false); }
@@ -150,6 +207,7 @@ class _ComicReaderState extends State<ComicReader> {
       if (!mounted) return;
       final target = pageKeys[pageKey(currentChapter, current)]?.currentContext;
       if (target != null) Scrollable.ensureVisible(target, duration: Duration.zero);
+      schedulePageWindow();
     });
   }
   void changeDirection(ReadingDirection value) {
@@ -205,6 +263,15 @@ class _ComicReaderState extends State<ComicReader> {
     return KeyedSubtree(key: pageKeys.putIfAbsent(pageKey(c, p), GlobalKey.new),
       child: widget.pageBuilder?.call(uri, loaded) ?? ComicPage(uri: uri, number: p + 1, onLoaded: loaded));
   }
+  Widget makeVerticalPage(int c, int p) {
+    final key = pageKey(c, p);
+    final globalKey = pageKeys.putIfAbsent(key, GlobalKey.new);
+    return KeyedSubtree(key: globalKey, child: activePages.contains(key)
+      ? SizedBox(height: readyPages.contains(key) ? null : pageHeights[key], child:
+          widget.pageBuilder?.call(chapters[c].pages[p], () => pageLoaded(c, p)) ??
+          ComicPage(uri: chapters[c].pages[p], number: p + 1, onLoaded: () => pageLoaded(c, p)))
+      : SizedBox(height: pageHeights[key] ?? 180, width: double.infinity));
+  }
   @override Widget build(BuildContext context) {
     restoreVertical(); final segment = chapters[currentChapter];
     return Scaffold(backgroundColor: Colors.black, body: Stack(children: [
@@ -214,9 +281,11 @@ class _ComicReaderState extends State<ComicReader> {
         : direction == ReadingDirection.vertical
         ? NotificationListener<ScrollNotification>(onNotification: (n) {
             if (n is UserScrollNotification && n.direction != ScrollDirection.idle) restoring = false;
-            if (n is ScrollUpdateNotification || n is ScrollEndNotification) updateVerticalPosition(); return false; },
+            if (n is ScrollUpdateNotification) { schedulePositionUpdate(); schedulePageWindow(); }
+            if (n is ScrollEndNotification) { positionTimer?.cancel(); updateVerticalPosition(); schedulePageWindow(); }
+            return false; },
           child: SingleChildScrollView(controller: scrollController, child: Column(children: [
-            for (var c = 0; c < chapters.length; c++) for (var p = 0; p < chapters[c].pages.length; p++) makePage(c, p),
+            for (var c = 0; c < chapters.length; c++) for (var p = 0; p < chapters[c].pages.length; p++) makeVerticalPage(c, p),
             if (loadingNext) const Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator(color: Colors.white)),
             if (nextError) Padding(padding: const EdgeInsets.all(24), child: TextButton(onPressed: loadNext, child: const Text('Chapter berikutnya gagal dimuat. Coba lagi'))),
             if (noNext) const Padding(padding: EdgeInsets.all(24), child: Text('Belum ada chapter berikutnya.', style: TextStyle(color: Colors.white))),
