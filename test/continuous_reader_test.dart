@@ -90,6 +90,7 @@ void main() {
     expect(positions.last.startsWith('36:'), isTrue);
     expect(find.text('36'), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 1100));
+    await tester.pump(const Duration(milliseconds: 250));
     expect(find.text('36'), findsNothing);
   });
   testWidgets('chapter tidak selesai jika halaman terakhir gagal dimuat', (

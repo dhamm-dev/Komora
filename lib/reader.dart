@@ -44,6 +44,11 @@ class _ComicReaderState extends State<ComicReader> {
   int currentChapter = 0;
   bool needsRestore = true, controls = false, loadingNext = false, noNext = false, nextError = false;
   bool restoring = false;
+  bool locked = false;
+  final Map<int, Offset> pointers = {};
+  double? initialPinchDistance;
+  String? lockNotice;
+  Timer? lockNoticeTimer;
   String? notice;
   Timer? noticeTimer;
 
@@ -58,6 +63,7 @@ class _ComicReaderState extends State<ComicReader> {
   }
   @override void dispose() {
     noticeTimer?.cancel();
+    lockNoticeTimer?.cancel();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     pageController.dispose(); scrollController.dispose(); super.dispose();
   }
@@ -154,6 +160,45 @@ class _ComicReaderState extends State<ComicReader> {
       else { pageController.dispose(); pageController = PageController(initialPage: current); }
     });
   }
+  void showLockNotice(String message) {
+    lockNoticeTimer?.cancel();
+    setState(() => lockNotice = message);
+    lockNoticeTimer = Timer(const Duration(seconds: 3), () { if (mounted) setState(() => lockNotice = null); });
+  }
+  void lockReader() {
+    setState(() { locked = true; controls = false; pointers.clear(); initialPinchDistance = null; });
+    showLockNotice('Reader terkunci. Cubit layar untuk membuka kunci.');
+  }
+  void pointerDown(PointerDownEvent event) {
+    if (!locked) return;
+    pointers[event.pointer] = event.position;
+    if (pointers.length == 2) initialPinchDistance = (pointers.values.first - pointers.values.last).distance;
+  }
+  void pointerMove(PointerMoveEvent event) {
+    if (!locked || !pointers.containsKey(event.pointer)) return;
+    pointers[event.pointer] = event.position;
+    if (pointers.length != 2 || initialPinchDistance == null) return;
+    final distance = (pointers.values.first - pointers.values.last).distance;
+    if (initialPinchDistance! - distance >= 40 && distance <= initialPinchDistance! * .72) {
+      setState(() { locked = false; controls = false; pointers.clear(); initialPinchDistance = null; });
+      showLockNotice('Kunci dibuka');
+    }
+  }
+  void pointerUp(PointerEvent event) {
+    pointers.remove(event.pointer);
+    if (pointers.length < 2) initialPinchDistance = null;
+  }
+  Widget animatedBar({required bool top, required Widget child}) {
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    return IgnorePointer(ignoring: !controls, child: AnimatedSwitcher(
+      duration: reduced ? Duration.zero : const Duration(milliseconds: 300),
+      reverseDuration: reduced ? Duration.zero : const Duration(milliseconds: 200),
+      transitionBuilder: (child, animation) => FadeTransition(opacity: animation,
+        child: SlideTransition(position: Tween<Offset>(begin: Offset(0, top ? -.3 : .3), end: Offset.zero)
+          .animate(CurvedAnimation(parent: animation, curve: Curves.easeOutBack, reverseCurve: Curves.easeIn)), child: child)),
+      child: controls ? child : const SizedBox.shrink(key: ValueKey('hidden')),
+    ));
+  }
   Widget makePage(int c, int p) {
     final uri = chapters[c].pages[p];
     void loaded() => pageLoaded(c, p);
@@ -163,7 +208,8 @@ class _ComicReaderState extends State<ComicReader> {
   @override Widget build(BuildContext context) {
     restoreVertical(); final segment = chapters[currentChapter];
     return Scaffold(backgroundColor: Colors.black, body: Stack(children: [
-      Positioned.fill(child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => setState(() => controls = !controls),
+      Positioned.fill(child: Listener(onPointerDown: pointerDown, onPointerMove: pointerMove, onPointerUp: pointerUp, onPointerCancel: pointerUp,
+        child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () { if (!locked) setState(() => controls = !controls); },
         child: segment.pages.isEmpty ? const Center(child: Text('Tidak ada halaman untuk chapter ini.', style: TextStyle(color: Colors.white)))
         : direction == ReadingDirection.vertical
         ? NotificationListener<ScrollNotification>(onNotification: (n) {
@@ -177,26 +223,31 @@ class _ComicReaderState extends State<ComicReader> {
           ])))
         : PageView.builder(controller: pageController, reverse: direction == ReadingDirection.rightToLeft,
           itemCount: segment.pages.length, onPageChanged: (value) { setState(() => current = value); widget.onChapterPosition?.call(segment, value); widget.onChapterProgress?.call(segment, ((value / segment.pages.length) * 100).floor()); if (segment.id == widget.chapterId) widget.onPageChanged?.call(value); if (value == segment.pages.length - 1) { showChapter(segment); markFinished(segment); } },
-          itemBuilder: (_, p) => InteractiveViewer(child: Center(child: makePage(currentChapter, p)))),
-      )),
-      if (notice != null) IgnorePointer(child: Center(child: DecoratedBox(decoration: BoxDecoration(color: const Color(0xd927211e), borderRadius: BorderRadius.circular(20)),
-        child: Padding(padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8), child: Text(notice!, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18)))))),
-      if (controls) SafeArea(child: Align(alignment: Alignment.topCenter, child: Padding(padding: const EdgeInsets.all(12),
-        child: Material(color: const Color(0xe6211c1a), borderRadius: BorderRadius.circular(18), child: Row(children: [
+          itemBuilder: (_, p) => InteractiveViewer(scaleEnabled: !locked, child: Center(child: makePage(currentChapter, p)))),
+      ))),
+      IgnorePointer(child: SafeArea(child: Align(alignment: Alignment.topCenter,
+        child: Padding(padding: const EdgeInsets.fromLTRB(16, 76, 16, 0), child: AnimatedSwitcher(
+          duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 200),
+          child: notice == null && lockNotice == null ? const SizedBox.shrink() : DecoratedBox(key: ValueKey(lockNotice ?? notice),
+            decoration: BoxDecoration(color: const Color(0xd927211e), borderRadius: BorderRadius.circular(14)),
+            child: Padding(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8), child: Text(lockNotice ?? notice!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14))))))))),
+      SafeArea(child: Align(alignment: Alignment.topCenter, child: Padding(padding: const EdgeInsets.all(12),
+        child: animatedBar(top: true, child: Material(key: const ValueKey('reader-top-bar'), color: const Color(0xe6211c1a), borderRadius: BorderRadius.circular(18), child: Row(children: [
           IconButton(onPressed: widget.onOpenComic ?? () => Navigator.of(context).maybePop(), tooltip: 'Detail komik', icon: const Icon(Icons.arrow_back, color: Colors.white)),
           Expanded(child: Text(segment.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold))),
+          IconButton(onPressed: lockReader, tooltip: 'Kunci reader', icon: const Icon(Icons.lock_outline, color: Colors.white)),
           PopupMenuButton<ReadingDirection>(tooltip: 'Mode baca', iconColor: Colors.white, initialValue: direction, onSelected: changeDirection, itemBuilder: (_) => const [
             PopupMenuItem(value: ReadingDirection.vertical, child: Text('Gulir vertikal')),
             PopupMenuItem(value: ReadingDirection.leftToRight, child: Text('Kiri ke kanan')),
             PopupMenuItem(value: ReadingDirection.rightToLeft, child: Text('Kanan ke kiri')),
           ]),
-        ]))))),
-      if (controls && segment.pages.isNotEmpty) SafeArea(child: Align(alignment: Alignment.bottomCenter, child: Padding(padding: const EdgeInsets.all(12),
-        child: Material(color: const Color(0xe6211c1a), borderRadius: BorderRadius.circular(18), child: Row(mainAxisSize: MainAxisSize.min, children: [
+        ])))))),
+      if (segment.pages.isNotEmpty) SafeArea(child: Align(alignment: Alignment.bottomCenter, child: Padding(padding: const EdgeInsets.all(12),
+        child: animatedBar(top: false, child: Material(key: const ValueKey('reader-bottom-bar'), color: const Color(0xe6211c1a), borderRadius: BorderRadius.circular(18), child: Row(mainAxisSize: MainAxisSize.min, children: [
           IconButton(onPressed: widget.onPreviousChapter, tooltip: 'Chapter sebelumnya', icon: const Icon(Icons.skip_previous, color: Colors.white)),
           Text('Halaman ${current + 1} / ${segment.pages.length}', style: const TextStyle(color: Colors.white)),
           IconButton(onPressed: widget.onNextChapter, tooltip: 'Chapter berikutnya', icon: const Icon(Icons.skip_next, color: Colors.white)),
-        ]))))),
+        ])))))),
     ]));
   }
 }

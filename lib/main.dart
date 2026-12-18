@@ -29,6 +29,7 @@ class Komora extends StatefulWidget {
 class _KomoraState extends State<Komora> with WidgetsBindingObserver {
   late ThemeMode mode;
   int page = 0;
+  bool focusExploreSearch = false;
   final updates = UpdateService();
   final messengerKey = GlobalKey<ScaffoldMessengerState>();
   late Appearance appearance;
@@ -53,7 +54,7 @@ class _KomoraState extends State<Komora> with WidgetsBindingObserver {
   }
 
   void refreshAppearance() { if (mounted) setState(() {}); }
-  void openExplore() { if (mounted) setState(() => page = 1); }
+  void openExplore() { if (mounted) setState(() { page = 1; focusExploreSearch = false; }); }
   @override void dispose() { exploreNavigationRequests.removeListener(openExplore); updateTimer?.cancel(); WidgetsBinding.instance.removeObserver(this); appearance.removeListener(refreshAppearance); appearance.dispose(); super.dispose(); }
   @override void didChangeAppLifecycleState(AppLifecycleState state) { if (state == AppLifecycleState.resumed) checkUpdates(); }
   Future<void> checkUpdates() async {
@@ -103,14 +104,14 @@ class _KomoraState extends State<Komora> with WidgetsBindingObserver {
                 ? Duration.zero
                 : const Duration(milliseconds: 220),
             child: switch (page) {
-              0 => KomoraDashboard(onSearch: () => setState(() => page = 1), motionEnabled: () => widget.prefs.getBool('motion_enabled') ?? true),
-              1 => const ExplorePage(),
+              0 => KomoraDashboard(onSearch: () => setState(() { page = 1; focusExploreSearch = true; }), motionEnabled: () => widget.prefs.getBool('motion_enabled') ?? true),
+              1 => ExplorePage(autoFocusSearch: focusExploreSearch),
               2 => const FavoritesPage(),
               _ => KomoraSettings(prefs: widget.prefs, appearance: appearance, mode: mode, onMode: setMode, updates: updates, onUpdatePreferenceChanged: checkUpdates),
             },
           ),
         )),
-        bottomNavigationBar: LiquidNavigation(selected: page, onSelected: (value) => setState(() => page = value)),
+        bottomNavigationBar: LiquidNavigation(selected: page, onSelected: (value) => setState(() { page = value; focusExploreSearch = false; })),
       );
       }),
     );

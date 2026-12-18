@@ -2,6 +2,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:komora/komikindo.dart';
 
 void main() {
+  test('tanggal chapter hanya memakai tanggal pasti dari sumber', () {
+    final chapters = KomikIndo.parseChapters('''<ul>
+      <li><span class="lchx"><a href="https://komikindo.sh/a/">Chapter 2</a></span><span class="dt"><time datetime="2026-12-14T10:00:00Z">14 Des 2026</time></span></li>
+      <li><span class="lchx"><a href="https://komikindo.sh/b/">Chapter 1</a></span><span class="dt"><a>5 tahun yang lalu</a></span></li>
+    </ul>''');
+    expect(chapters.first.releaseDate, DateTime.parse('2026-12-14T10:00:00Z'));
+    expect(chapters.last.releaseDate, isNull);
+  });
   test('sinopsis rapi, status dan rating diambil dari sumber', () {
     final result = KomikIndo.parseDetails('<span><b>Status:</b> Berjalan</span><i itemprop="ratingValue">9.49</i><div id="sinopsis"><div itemprop="description"><p>  Cerita   pertama  </p><p> Paragraf    kedua </p></div></div>');
     final data = result['data'] as Map<String, dynamic>;

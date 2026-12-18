@@ -5,6 +5,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:komora/main.dart';
 
 void main() {
+  testWidgets('pencarian Beranda membuka dan memfokuskan pencarian Jelajah', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    await tester.pumpWidget(Komora(prefs: prefs));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(find.text('Cari judul komik').first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    final search = tester.widget<TextField>(find.byType(TextField).first);
+    expect(search.autofocus, isTrue);
+    expect(FocusManager.instance.primaryFocus?.hasFocus, isTrue);
+  });
   testWidgets('jelajah dan pilihan tema', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();

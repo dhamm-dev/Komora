@@ -2,6 +2,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:komora/chapters.dart';
 
 void main() {
+  test('tanggal terbit Shinigami tidak ditebak jika kosong atau tidak valid', () {
+    final data = {'chapter_id': '1', 'chapter_number': 125, 'release_date': '2026-12-14T10:00:00Z'};
+    expect(ChapterData.fromJson(data).releaseDate, DateTime.parse('2026-12-14T10:00:00Z'));
+    expect(ChapterData.fromJson({...data, 'release_date': 'kemarin'}).releaseDate, isNull);
+    expect(formatChapterDate(DateTime(2026, 12, 14)), 'Sen, 14 Des 2026');
+  });
   test('status yang tidak dikenal tidak ditebak', () {
     expect(shinigamiStatus(1), 'Ongoing');
     expect(shinigamiStatus(2), 'Complete');

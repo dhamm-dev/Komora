@@ -520,7 +520,8 @@ class ReadingShelfCard extends StatelessWidget {
 }
 
 class ExplorePage extends StatefulWidget {
-  const ExplorePage({super.key});
+  const ExplorePage({super.key, this.autoFocusSearch = false});
+  final bool autoFocusSearch;
   @override
   State<ExplorePage> createState() => _ExplorePageState();
 }
@@ -620,10 +621,11 @@ class _ExplorePageState extends State<ExplorePage> {
   Widget build(BuildContext context) => CustomScrollView(
     controller: scroll, slivers: [
     SliverPadding(padding: const EdgeInsets.fromLTRB(20, 20, 20, 0), sliver: SliverToBoxAdapter(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      sectionTitle(context, 'Jelajah'),
+      sectionTitle(context, 'Jelajah', icon: Icons.explore_outlined),
       const SizedBox(height: 16),
       TextField(
         controller: controller,
+        autofocus: widget.autoFocusSearch,
         textInputAction: TextInputAction.search,
         onChanged: search,
         decoration: InputDecoration(

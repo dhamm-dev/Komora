@@ -6,6 +6,19 @@ import 'package:komora/dashboard.dart';
 import 'package:komora/liquid_nav.dart';
 
 void main() {
+  testWidgets('tanggal chapter ditampilkan di kanan tanpa meluap', (tester) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: ChapterTile(
+      chapter: ChapterData('1', 1, 'Judul chapter yang sangat panjang agar terpotong', releaseDate: DateTime(2026, 12, 14)),
+      finished: false, onTap: () {},
+    ))));
+    expect(find.text('Sen, 14 Des 2026'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('Sen, 14 Des 2026')).dx, greaterThan(tester.getTopLeft(find.textContaining('Judul chapter')).dx));
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('chapter dibaca dibedakan dan tetap bisa dibuka', (tester) async {
     var opened = false;
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: Column(children: [

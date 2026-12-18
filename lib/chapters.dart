@@ -576,13 +576,15 @@ int readingPercentage(Set<String> finished, Set<String> available) =>
           .round();
 
 class ChapterData {
-  const ChapterData(this.id, this.number, this.title);
+  const ChapterData(this.id, this.number, this.title, {this.releaseDate});
   final String id, title;
   final num number;
+  final DateTime? releaseDate;
   factory ChapterData.fromJson(Map<String, dynamic> value) => ChapterData(
     value['chapter_id'] as String,
     value['chapter_number'] as num,
     value['chapter_title'] as String? ?? '',
+    releaseDate: value['release_date'] is String ? DateTime.tryParse(value['release_date'] as String) : null,
   );
   String get label => 'Chapter $number${title.isEmpty ? '' : ' · $title'}';
 }
@@ -739,7 +741,7 @@ class ChapterApi {
   Future<List<ChapterData>> list(String id) async {
     if (id.startsWith(komikindoPrefix)) {
       return (await KomikIndo().chapters(id))
-          .map((e) => ChapterData(e.id, e.number, e.title))
+          .map((e) => ChapterData(e.id, e.number, e.title, releaseDate: e.releaseDate))
           .toList();
     }
     final results = <ChapterData>[];
@@ -1068,7 +1070,7 @@ class _ChapterListPageState extends State<ChapterListPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Detail komik')),
+    appBar: AppBar(title: const Text('Detail Komik', style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: -0.3))),
     body: FutureBuilder<List<ChapterData>>(
       future: chapters,
       builder: (context, snapshot) {
@@ -1372,17 +1374,32 @@ class ChapterTile extends StatelessWidget {
         contentPadding: const EdgeInsets.symmetric(horizontal: 14),
         title: Text(
           chapter.label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: TextStyle(
             color: finished || progress != null ? colors.onSurfaceVariant : colors.primary,
             fontWeight: FontWeight.w600,
           ),
         ),
         subtitle: finished ? const Text('Selesai dibaca') : progress == null ? null : Text('Sedang dibaca · $progress%'),
-        trailing: const Icon(Icons.chevron_right),
+        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (chapter.releaseDate != null) ...[
+            ConstrainedBox(constraints: const BoxConstraints(maxWidth: 140), child: Text(formatChapterDate(chapter.releaseDate!), maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant))),
+            const SizedBox(width: 4),
+          ],
+          const Icon(Icons.chevron_right),
+        ]),
         onTap: onTap,
       ),
     );
   }
+}
+
+String formatChapterDate(DateTime date) {
+  final local = date.toLocal();
+  const days = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+  return '${days[local.weekday - 1]}, ${local.day} ${months[local.month - 1]} ${local.year}';
 }
 
 class ChapterReaderPage extends StatefulWidget {

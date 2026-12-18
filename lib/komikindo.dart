@@ -10,9 +10,10 @@ class KomikIndoComic {
 }
 
 class KomikIndoChapter {
-  const KomikIndoChapter(this.id, this.number, this.title);
+  const KomikIndoChapter(this.id, this.number, this.title, {this.releaseDate});
   final String id, title;
   final num number;
+  final DateTime? releaseDate;
 }
 
 class KomikIndo {
@@ -102,7 +103,10 @@ class KomikIndo {
       final text = link.text.trim();
       final match = RegExp(r'chapter\s*(\d+(?:\.\d+)?)', caseSensitive: false).firstMatch(text);
       if (uri == null || uri.host != 'komikindo.sh' || match == null || !seen.add(uri.path)) continue;
-      chapters.add(KomikIndoChapter('$komikindoPrefix${uri.path}', num.parse(match.group(1)!), ''));
+      final dateElement = link.parent?.parent?.querySelector('.dt [datetime], .dt time, .dt [title]');
+      final rawDate = dateElement?.attributes['datetime'] ?? dateElement?.attributes['title'] ?? '';
+      final date = RegExp(r'^\d{4}-\d{2}-\d{2}(?:[T ].*)?$').hasMatch(rawDate) ? DateTime.tryParse(rawDate) : null;
+      chapters.add(KomikIndoChapter('$komikindoPrefix${uri.path}', num.parse(match.group(1)!), '', releaseDate: date));
     }
     return chapters;
   }
