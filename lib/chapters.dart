@@ -13,6 +13,7 @@ import 'cache.dart';
 import 'genres.dart';
 import 'offline.dart';
 import 'chapter_notifications.dart';
+import 'mora_loading.dart';
 
 final readingChanges = ValueNotifier<int>(0);
 final favoriteChanges = ValueNotifier<int>(0);
@@ -103,6 +104,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
       Navigator.push(
         context,
         MaterialPageRoute<void>(
+          settings: const RouteSettings(name: '/reader'),
           builder: (_) => ChapterReaderPage(record: record),
         ),
       );
@@ -124,7 +126,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
       ]),
       builder: (context, snapshot) {
         if (!snapshot.hasData) {
-          return const Center(child: CircularProgressIndicator());
+          return const Center(child: MoraLoading());
         }
         final favorites = List<FavoriteComic>.of(
           snapshot.data![0] as List<FavoriteComic>,
@@ -231,13 +233,18 @@ class _FavoritesPageState extends State<FavoritesPage> {
                   child: const Text('Coba lagi'),
                 ),
               ),
+            AnimatedSwitcher(
+              duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 220),
+              child: Column(key: ValueKey(tab), children: [
             if (empty)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 24),
                 child: Column(
                   children: [
                     Image.asset(
-                      'assets/mora.png',
+                      query.isNotEmpty ? 'assets/mora_pencarian_tidak_ditemukan.webp' : [
+                        'assets/mora_favorite_kosong.webp', 'assets/mora_riwayat_kosong.webp', 'assets/mora_unduhan_kosong.webp',
+                      ][tab],
                       height: 125,
                       semanticLabel: 'Mora',
                     ),
@@ -301,6 +308,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
                     onTap: () => Navigator.push(
                       context,
                       MaterialPageRoute<void>(
+                        settings: const RouteSettings(name: '/reader'),
                         builder: (_) => ChapterReaderPage(record: item),
                       ),
                     ),
@@ -348,6 +356,8 @@ class _FavoritesPageState extends State<FavoritesPage> {
                     ),
                   ),
                 ),
+              ]),
+            ),
           ],
         );
       },
@@ -879,6 +889,7 @@ class _ChapterListPageState extends State<ChapterListPage> {
     await Navigator.push(
       context,
       MaterialPageRoute<void>(
+        settings: const RouteSettings(name: '/reader'),
         builder: (_) => ChapterReaderPage(record: record, openedFromDetails: true),
       ),
     );
@@ -1076,13 +1087,14 @@ class _ChapterListPageState extends State<ChapterListPage> {
       future: chapters,
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
-          return const Center(child: CircularProgressIndicator());
+          return const Center(child: MoraLoading());
         }
         if (snapshot.hasError) {
           return Center(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                Image.asset('assets/mora_gagal_memuat.webp', height: 100, semanticLabel: 'Mora'),
                 const Text('Daftar chapter tidak dapat dimuat.'),
                 TextButton(
                   onPressed: () =>
@@ -1498,18 +1510,21 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
       if (snapshot.connectionState != ConnectionState.done) {
         return Scaffold(
           appBar: AppBar(leading: IconButton(onPressed: openComicDetails, tooltip: 'Detail komik', icon: const Icon(Icons.arrow_back)), title: Text(record.chapterLabel)),
-          body: const Center(child: CircularProgressIndicator()),
+          body: const Center(child: MoraLoading()),
         );
       }
       if (snapshot.hasError) {
         return Scaffold(
           appBar: AppBar(leading: IconButton(onPressed: openComicDetails, tooltip: 'Detail komik', icon: const Icon(Icons.arrow_back)), title: Text(record.chapterLabel)),
           body: Center(
-            child: TextButton(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Image.asset('assets/mora_gagal_memuat.webp', height: 110, semanticLabel: 'Mora'),
+              TextButton(
               onPressed: () =>
                   setState(() => pages = ChapterApi().pages(record.chapterId)),
               child: const Text('Gagal memuat chapter. Coba lagi'),
-            ),
+              ),
+            ]),
           ),
         );
       }

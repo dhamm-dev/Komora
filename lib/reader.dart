@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'cache.dart';
+import 'mora_loading.dart';
 
 enum ReadingDirection { vertical, leftToRight, rightToLeft }
 
@@ -286,7 +287,7 @@ class _ComicReaderState extends State<ComicReader> {
             return false; },
           child: SingleChildScrollView(controller: scrollController, child: Column(children: [
             for (var c = 0; c < chapters.length; c++) for (var p = 0; p < chapters[c].pages.length; p++) makeVerticalPage(c, p),
-            if (loadingNext) const Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator(color: Colors.white)),
+            if (loadingNext) const Padding(padding: EdgeInsets.all(24), child: MoraLoading(size: 55, color: Colors.white)),
             if (nextError) Padding(padding: const EdgeInsets.all(24), child: TextButton(onPressed: loadNext, child: const Text('Chapter berikutnya gagal dimuat. Coba lagi'))),
             if (noNext) const Padding(padding: EdgeInsets.all(24), child: Text('Belum ada chapter berikutnya.', style: TextStyle(color: Colors.white))),
           ])))

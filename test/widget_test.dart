@@ -24,6 +24,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(find.byWidgetPredicate((w) => w is Image && w.semanticLabel == 'Komora'), findsOneWidget);
     await tester.tap(find.text('Jelajah'));
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('Cari judul komik'), findsOneWidget);
     await tester.tap(find.text('Pengaturan'));

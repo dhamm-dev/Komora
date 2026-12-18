@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
+import 'mora_loading.dart';
 
 class KomoraCache {
   KomoraCache._() : _testDirectory = null, _downloadOverride = null, _limit = maxBytes;
@@ -139,7 +140,7 @@ class _CachedComicImageState extends State<CachedComicImage> {
   @override void didUpdateWidget(CachedComicImage old) { super.didUpdateWidget(old); if (old.url != widget.url) { reported = false; file = load(); } }
   @override Widget build(BuildContext context) => FutureBuilder<File>(future: file, builder: (context, snapshot) {
     if (snapshot.hasError) return SizedBox(height: 180, child: Center(child: TextButton(style: TextButton.styleFrom(foregroundColor: widget.foregroundColor), onPressed: retry, child: const Text('Coba lagi'))));
-    if (!snapshot.hasData) return SizedBox(height: 180, child: Center(child: CircularProgressIndicator(color: widget.foregroundColor)));
+    if (!snapshot.hasData) return SizedBox(height: 180, child: Center(child: MoraLoading(size: 55, color: widget.foregroundColor)));
     return Image.file(snapshot.data!, fit: widget.fit, width: double.infinity, semanticLabel: widget.semanticLabel,
       frameBuilder: (context, child, frame, sync) {
         if ((frame != null || sync) && !reported) { reported = true; WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) widget.onLoaded?.call(); }); }

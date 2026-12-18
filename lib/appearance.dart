@@ -1,6 +1,7 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'transitions.dart';
 
 enum BackgroundStyle { defaults, oled, midnight }
 
@@ -61,6 +62,7 @@ class Appearance extends ChangeNotifier {
     return ThemeData(
       useMaterial3: true,
       colorScheme: colors,
+      pageTransitionsTheme: const PageTransitionsTheme(builders: {TargetPlatform.android: KomoraPageTransitions()}),
       scaffoldBackgroundColor: backgroundColor,
       textTheme: Typography.material2021(platform: TargetPlatform.android).black
           .apply(bodyColor: colors.onSurface, displayColor: colors.onSurface),

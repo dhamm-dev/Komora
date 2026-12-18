@@ -29,6 +29,7 @@ class Komora extends StatefulWidget {
 class _KomoraState extends State<Komora> with WidgetsBindingObserver {
   late ThemeMode mode;
   int page = 0;
+  int pageDirection = 1;
   bool focusExploreSearch = false;
   final updates = UpdateService();
   final messengerKey = GlobalKey<ScaffoldMessengerState>();
@@ -54,7 +55,11 @@ class _KomoraState extends State<Komora> with WidgetsBindingObserver {
   }
 
   void refreshAppearance() { if (mounted) setState(() {}); }
-  void openExplore() { if (mounted) setState(() { page = 1; focusExploreSearch = false; }); }
+  void navigateTo(int target, {bool focusSearch = false}) {
+    if (!mounted) return;
+    setState(() { if (target != page) pageDirection = target > page ? 1 : -1; page = target; focusExploreSearch = focusSearch; });
+  }
+  void openExplore() => navigateTo(1);
   @override void dispose() { exploreNavigationRequests.removeListener(openExplore); updateTimer?.cancel(); WidgetsBinding.instance.removeObserver(this); appearance.removeListener(refreshAppearance); appearance.dispose(); super.dispose(); }
   @override void didChangeAppLifecycleState(AppLifecycleState state) { if (state == AppLifecycleState.resumed) checkUpdates(); }
   Future<void> checkUpdates() async {
@@ -74,7 +79,7 @@ class _KomoraState extends State<Komora> with WidgetsBindingObserver {
     lastUpdateNotice = notice;
     messengerKey.currentState?.showSnackBar(SnackBar(
       content: Text(updates.downloaded ? 'Pembaruan ${updates.available!.version} siap dipasang.' : 'Pembaruan ${updates.available!.version} tersedia.'),
-      action: SnackBarAction(label: 'Lihat', onPressed: () => setState(() => page = 3)),
+      action: SnackBarAction(label: 'Lihat', onPressed: () => navigateTo(3)),
     ));
   }
 
@@ -102,16 +107,22 @@ class _KomoraState extends State<Komora> with WidgetsBindingObserver {
           child: AnimatedSwitcher(
             duration: MediaQuery.disableAnimationsOf(context)
                 ? Duration.zero
-                : const Duration(milliseconds: 220),
-            child: switch (page) {
-              0 => KomoraDashboard(onSearch: () => setState(() { page = 1; focusExploreSearch = true; }), motionEnabled: () => widget.prefs.getBool('motion_enabled') ?? true),
+                : const Duration(milliseconds: 260),
+            transitionBuilder: (child, animation) {
+              final incoming = child.key == ValueKey(page);
+              final offset = (incoming ? pageDirection : -pageDirection) * .06;
+              return IgnorePointer(ignoring: !incoming, child: FadeTransition(opacity: animation, child: SlideTransition(
+                position: Tween(begin: Offset(offset, 0), end: Offset.zero).animate(CurvedAnimation(parent: animation, curve: Curves.easeOutCubic)), child: child)));
+            },
+            child: KeyedSubtree(key: ValueKey(page), child: switch (page) {
+              0 => KomoraDashboard(onSearch: () => navigateTo(1, focusSearch: true), motionEnabled: () => widget.prefs.getBool('motion_enabled') ?? true),
               1 => ExplorePage(autoFocusSearch: focusExploreSearch),
               2 => const FavoritesPage(),
               _ => KomoraSettings(prefs: widget.prefs, appearance: appearance, mode: mode, onMode: setMode, updates: updates, onUpdatePreferenceChanged: checkUpdates),
-            },
+            }),
           ),
         )),
-        bottomNavigationBar: LiquidNavigation(selected: page, onSelected: (value) => setState(() { page = value; focusExploreSearch = false; })),
+        bottomNavigationBar: LiquidNavigation(selected: page, onSelected: navigateTo),
       );
       }),
     );

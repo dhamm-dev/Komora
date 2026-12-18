@@ -36,7 +36,7 @@ void chapterNotificationDispatcher() {
 
 Future<void> _initializeNotifications({void Function(String?)? onTap}) async {
   await _notifications.initialize(
-    const InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher')),
+    const InitializationSettings(android: AndroidInitializationSettings('ic_notification')),
     onDidReceiveNotificationResponse: (response) => onTap?.call(response.payload),
   );
 }

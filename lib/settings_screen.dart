@@ -136,7 +136,7 @@ class _KomoraSettingsState extends State<KomoraSettings> {
         OutlinedButton.icon(onPressed: working ? null : restore, icon: const Icon(Icons.restore), label: const Text('Restore riwayat'))]),
       ]),
       const SizedBox(height: 24), section(context, [UpdatePanel(service: widget.updates)]),
-      const SizedBox(height: 32), Center(child: Image.asset('assets/mora.png', height: 160, semanticLabel: 'Mora, teman baca Komora')),
+      const SizedBox(height: 32), Center(child: Image.asset('assets/mora_tentang.webp', height: 160, semanticLabel: 'Mora, teman baca Komora')),
       const SizedBox(height: 12), FutureBuilder<String>(future: version, builder: (context, snapshot) => Center(child: Text('Komora App v${snapshot.data ?? '...'}', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)))),
       const Center(child: Text('Powered by dhamm-dev')), const SizedBox(height: 12),
       const Text('Komora adalah ruang untuk menikmati cerita dari berbagai sumber. Mora, gadis kucing yang penasaran, menemanimu menemukan bacaan berikutnya.', textAlign: TextAlign.center),

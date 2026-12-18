@@ -8,6 +8,7 @@ import 'komikindo.dart';
 import 'cache.dart';
 import 'genres.dart';
 import 'notification_history.dart';
+import 'mora_loading.dart';
 
 class Manga {
   const Manga({
@@ -184,7 +185,7 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
             if (snapshot.connectionState != ConnectionState.done) {
               return const SizedBox(
                 height: 210,
-                child: Center(child: CircularProgressIndicator()),
+                child: Center(child: MoraLoading()),
               );
             }
             if (snapshot.hasError) {
@@ -267,7 +268,7 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
         const SizedBox(height: 14),
         Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: ListenableBuilder(listenable: trending, builder: (context, _) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           if (trending.loading) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text('Memuat ${trending.selected == 'daily' ? 'harian' : 'mingguan'}…')),
-          if (trending.loading && trending.items == null) const SizedBox(height: 180, child: Center(child: CircularProgressIndicator())),
+          if (trending.loading && trending.items == null) const SizedBox(height: 180, child: Center(child: MoraLoading())),
           if (trending.failed) Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('Gagal memuat ${trending.selected == 'daily' ? 'harian' : 'mingguan'}${trending.shown == null ? '.' : '. Menampilkan ${trending.shown == 'daily' ? 'harian' : 'mingguan'}.'}'),
             TextButton(onPressed: () => trending.select(trending.selected, force: true), child: const Text('Coba lagi')),
@@ -352,7 +353,7 @@ Widget mangaList(
   if (snapshot.connectionState != ConnectionState.done) {
     return const SizedBox(
       height: 180,
-      child: Center(child: CircularProgressIndicator()),
+      child: Center(child: MoraLoading()),
     );
   }
   if (snapshot.hasError) return RetryNotice(onRetry: retry);
@@ -441,6 +442,7 @@ class RetryNotice extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
+      Center(child: Image.asset('assets/mora_gagal_memuat.webp', height: 90, semanticLabel: 'Mora')),
       const Text('Sumber tidak dapat dimuat. Periksa koneksi internet.'),
       TextButton(onPressed: onRetry, child: const Text('Coba lagi')),
     ],
@@ -484,7 +486,7 @@ class ReadingShelfCard extends StatelessWidget {
     final progressHeight = scale.scale(12) * 1.4;
     return SizedBox(width: 150, child: Material(
       color: colors.surfaceContainerHigh, borderRadius: BorderRadius.circular(14), clipBehavior: Clip.antiAlias,
-      child: InkWell(onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ChapterReaderPage(record: record))),
+      child: InkWell(onTap: () => Navigator.push(context, MaterialPageRoute<void>(settings: const RouteSettings(name: '/reader'), builder: (_) => ChapterReaderPage(record: record))),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           SizedBox(width: 150, height: 172, child: Stack(fit: StackFit.expand, children: [
             Cover(url: record.cover),
@@ -646,7 +648,10 @@ class _ExplorePageState extends State<ExplorePage> {
           }))
       ])),
       const SizedBox(height: 20),
-      if (items.isEmpty && !loading && error.isEmpty && !shiniMore && !indoMore) const Text('Tidak ada judul yang cocok.'),
+      if (items.isEmpty && !loading && error.isEmpty && !shiniMore && !indoMore) Center(child: Column(children: [
+        Image.asset('assets/mora_pencarian_tidak_ditemukan.webp', height: 125, semanticLabel: 'Mora'),
+        const Text('Tidak ada judul yang cocok.'),
+      ])),
     ]))),
       SliverPadding(padding: const EdgeInsets.symmetric(horizontal: 20), sliver: SliverGrid(
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
@@ -657,8 +662,8 @@ class _ExplorePageState extends State<ExplorePage> {
           const SizedBox(height: 6), Text(items[i].title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.bold)),
         ])), childCount: items.length))),
       SliverPadding(padding: const EdgeInsets.fromLTRB(20, 20, 20, 104), sliver: SliverToBoxAdapter(child: Column(children: [
-        if (loading) const Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator())),
-        if (error.isNotEmpty) Column(children: [Text(error), TextButton(onPressed: loadMore, child: const Text('Coba lagi'))]),
+        if (loading) const Padding(padding: EdgeInsets.all(16), child: Center(child: MoraLoading())),
+        if (error.isNotEmpty) Column(children: [Image.asset('assets/mora_gagal_memuat.webp', height: 90, semanticLabel: 'Mora'), Text(error), TextButton(onPressed: loadMore, child: const Text('Coba lagi'))]),
         if (!loading && error.isEmpty && (shiniMore || indoMore)) TextButton(onPressed: loadMore, child: const Text('Muat lebih banyak')),
       ]))),
     ],
