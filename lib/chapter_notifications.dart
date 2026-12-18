@@ -62,7 +62,12 @@ Future<void> initializeChapterNotifications() async {
   final launch = await _notifications.getNotificationAppLaunchDetails();
   if (launch?.didNotificationLaunchApp == true) {
     final payload = launch?.notificationResponse?.payload;
-    WidgetsBinding.instance.addPostFrameCallback((_) => _openComic(payload));
+    if (notificationNavigatorKey.currentState != null) {
+      _openComic(payload);
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _openComic(payload));
+      WidgetsBinding.instance.ensureVisualUpdate();
+    }
   }
 }
 

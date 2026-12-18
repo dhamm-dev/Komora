@@ -15,8 +15,17 @@ import 'chapter_notifications.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final prefs = await SharedPreferences.getInstance();
-  await initializeChapterNotifications();
   runApp(Komora(prefs: prefs));
+  unawaited(initializeNotificationsSafely(initializeChapterNotifications));
+}
+
+@visibleForTesting
+Future<void> initializeNotificationsSafely(Future<void> Function() initialize) async {
+  try {
+    await initialize().timeout(const Duration(seconds: 10));
+  } catch (error) {
+    debugPrint('Inisialisasi notifikasi gagal: $error');
+  }
 }
 
 class Komora extends StatefulWidget {
