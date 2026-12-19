@@ -143,18 +143,23 @@ class CachedComicImage extends StatefulWidget {
   final Color? foregroundColor;
   @override State<CachedComicImage> createState() => _CachedComicImageState();
 }
+Map<String, String> comicImageHeaders(Uri uri) {
+  if (uri.host == 'cdn.shinigami.gg') return {};
+  if (uri.host == 'thumbnail.komiku.to' || uri.host == 'img.mangaku.top') return {'Referer': 'https://komiku.org/'};
+  return {'Referer': 'https://komikindo.sh/'};
+}
 class _CachedComicImageState extends State<CachedComicImage> {
   late Future<File> file;
   bool reported = false;
   Future<File> load() {
     final uri = Uri.parse(widget.url);
     if (uri.scheme == 'file') return Future.value(File.fromUri(uri));
-    return KomoraCache.instance.get(uri, headers: uri.host == 'cdn.shinigami.gg' ? {} : {'Referer': 'https://komikindo.sh/'});
+    return KomoraCache.instance.get(uri, headers: comicImageHeaders(uri));
   }
   Future<void> retry() async {
     final uri = Uri.parse(widget.url);
     if (uri.scheme == 'file') { if (mounted) setState(() { reported = false; file = load(); }); return; }
-    final headers = uri.host == 'cdn.shinigami.gg' ? <String, String>{} : {'Referer': 'https://komikindo.sh/'};
+    final headers = comicImageHeaders(uri);
     await KomoraCache.instance.remove(uri, headers: headers);
     if (mounted) setState(() { reported = false; file = load(); });
   }

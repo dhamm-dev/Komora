@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'reader.dart';
 import 'komikindo.dart';
+import 'komiku.dart';
 import 'cache.dart';
 import 'genres.dart';
 import 'offline.dart';
@@ -18,6 +19,7 @@ import 'new_chapters.dart';
 
 final readingChanges = ValueNotifier<int>(0);
 final favoriteChanges = ValueNotifier<int>(0);
+String comicSource(String id) => id.startsWith(komikuPrefix) ? 'Komiku' : id.startsWith(komikindoPrefix) ? 'KomikIndo' : 'Shinigami';
 
 class FavoriteComic {
   const FavoriteComic({
@@ -282,9 +284,7 @@ class _FavoritesPageState extends State<FavoritesPage> with WidgetsBindingObserv
                     )),
                     title: Text(item.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
                     subtitle: Align(alignment: Alignment.centerLeft, child: LibrarySourceLabel(
-                      item.id.startsWith(komikindoPrefix)
-                          ? 'KomikIndo'
-                          : 'Shinigami',
+                      comicSource(item.id),
                     )),
                     trailing: newChapters.any((chapter) => chapter.comicId == item.id)
                       ? Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
@@ -341,7 +341,7 @@ class _FavoritesPageState extends State<FavoritesPage> with WidgetsBindingObserv
                     )),
                     title: Text(item.comicTitle, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
                     subtitle: Text(
-                      '${item.chapterLabel} · ${item.comicId.startsWith(komikindoPrefix) ? 'KomikIndo' : 'Shinigami'}',
+                      '${item.chapterLabel} · ${comicSource(item.comicId)}',
                     ),
                     onTap: () => openOffline(item),
                     trailing: IconButton(
@@ -428,9 +428,7 @@ class _CoverHeroState extends State<CoverHero> {
       final uri = Uri.parse(url);
       final file = await KomoraCache.instance.get(
         uri,
-        headers: uri.host == 'cdn.shinigami.gg'
-            ? {}
-            : {'Referer': 'https://komikindo.sh/'},
+        headers: comicImageHeaders(uri),
       );
       final codec = await ui.instantiateImageCodec(
         await file.readAsBytes(),
@@ -777,6 +775,9 @@ class ChapterApi {
   }
 
   Future<List<ChapterData>> list(String id) async {
+    if (id.startsWith(komikuPrefix)) {
+      return (await Komiku().chapters(id)).map((e) => ChapterData(e.id, e.number, '', releaseDate: e.date)).toList();
+    }
     if (id.startsWith(komikindoPrefix)) {
       return (await KomikIndo().chapters(id))
           .map((e) => ChapterData(e.id, e.number, e.title, releaseDate: e.releaseDate, releaseText: e.releaseText))
@@ -807,6 +808,7 @@ class ChapterApi {
   Future<List<Uri>> pages(String id) async {
     final local = await OfflineManager.instance.pages(id);
     if (local != null) return local;
+    if (id.startsWith(komikuPrefix)) return Komiku().pages(id);
     if (id.startsWith(komikindoPrefix)) return KomikIndo().pages(id);
     final json = await request('/v1/chapter/detail/$id');
     final data = json['data'] as Map<String, dynamic>;
@@ -851,7 +853,7 @@ class _ChapterListPageState extends State<ChapterListPage> {
     super.initState();
     chapters = api.list(widget.id);
     details =
-        (widget.id.startsWith(komikindoPrefix)
+        (widget.id.startsWith(komikuPrefix) ? Komiku().details(widget.id) : widget.id.startsWith(komikindoPrefix)
                 ? KomikIndo().details(widget.id)
                 : api.request('/v1/manga/detail/${widget.id}'))
             .catchError((_) => <String, dynamic>{});
@@ -867,6 +869,7 @@ class _ChapterListPageState extends State<ChapterListPage> {
   }
 
   Future<List<RecommendedComic>> loadSimilar() async {
+    if (widget.id.startsWith(komikuPrefix)) return [];
     if (widget.id.startsWith(komikindoPrefix)) {
       return (await KomikIndo().similar(widget.id)).where((item) => item.id != widget.id).take(10)
           .map((item) => RecommendedComic(item.id, item.title, item.cover, '')).toList();
@@ -1188,7 +1191,7 @@ class _ChapterListPageState extends State<ChapterListPage> {
                                   final formats = ((json?['taxonomy'] as Map<String, dynamic>?)?['Format'] as List<dynamic>? ?? []).whereType<Map<String, dynamic>>().map((e) => e['name']).whereType<String>();
                                   final format = json?['format_label'] as String? ?? formats.where((name) => ['manga', 'manhwa', 'manhua'].contains(name.toLowerCase())).firstOrNull;
                                   return Wrap(spacing: 6, runSpacing: 4, alignment: WrapAlignment.center, children: [
-                                    Chip(label: Text(widget.id.startsWith(komikindoPrefix) ? 'KomikIndo' : 'Shinigami'), backgroundColor: const Color(0xff256151), labelStyle: const TextStyle(color: Colors.white)),
+                                    Chip(label: Text(comicSource(widget.id)), backgroundColor: const Color(0xff256151), labelStyle: const TextStyle(color: Colors.white)),
                                     if (format != null) Chip(label: Text('${format[0].toUpperCase()}${format.substring(1).toLowerCase()}'), avatar: const Icon(Icons.menu_book, size: 16)),
                                     Chip(label: Text('${items.length} chapter')),
                                     Chip(label: Text(status), backgroundColor: status == 'Ongoing' ? const Color(0xff256143) : status == 'Complete' ? const Color(0xff34577a) : null, labelStyle: status == 'Ongoing' || status == 'Complete' ? const TextStyle(color: Colors.white) : null),
@@ -1218,8 +1221,8 @@ class _ChapterListPageState extends State<ChapterListPage> {
                                     ),
                                   ),
                                   FilledButton.tonalIcon(
-                                    onPressed:
-                                        items.isEmpty ||
+                                     onPressed:
+                                         items.isEmpty ||
                                             OfflineManager.instance.running
                                         ? null
                                         : () => downloadOptions(items, record),

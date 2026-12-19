@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'chapters.dart';
 import 'komikindo.dart';
+import 'komiku.dart';
 import 'cache.dart';
 import 'genres.dart';
 import 'notification_history.dart';
@@ -28,8 +29,9 @@ class Manga {
   final num? rating;
   final int? status;
   final Set<String> genres;
-  String get source => id.startsWith(komikindoPrefix) ? 'KomikIndo' : 'Shinigami';
+  String get source => comicSource(id);
   factory Manga.fromKomikIndo(KomikIndoComic item) => Manga(id: item.id, title: item.title, cover: item.cover, banner: item.cover, description: '');
+  factory Manga.fromKomiku(KomikuComic item) => Manga(id: item.id, title: item.title, cover: item.cover, banner: item.cover, description: '');
   factory Manga.fromJson(Map<String, dynamic> json) => Manga(
     id: json['manga_id'] as String? ?? '',
     title: json['title'] as String? ?? 'Tanpa judul',
@@ -429,7 +431,7 @@ class SourceBadge extends StatelessWidget {
   final String source;
   @override Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-    decoration: BoxDecoration(color: source == 'KomikIndo' ? const Color(0xff164f45) : const Color(0xff8f3324), borderRadius: BorderRadius.circular(7)),
+    decoration: BoxDecoration(color: source == 'KomikIndo' ? const Color(0xff164f45) : source == 'Komiku' ? const Color(0xff325e90) : const Color(0xff8f3324), borderRadius: BorderRadius.circular(7)),
     child: Text(source, style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
   );
 }
@@ -489,7 +491,7 @@ class ReadingShelfCard extends StatelessWidget {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           SizedBox(width: 150, height: 172, child: Stack(fit: StackFit.expand, children: [
             Cover(url: record.cover),
-            Positioned(top: 6, right: 6, child: SourceBadge(source: record.id.startsWith(komikindoPrefix) ? 'KomikIndo' : 'Shinigami')),
+            Positioned(top: 6, right: 6, child: SourceBadge(source: comicSource(record.id))),
             Positioned(bottom: 8, right: 8, child: Container(padding: const EdgeInsets.all(5),
               decoration: const BoxDecoration(color: Color(0xcc211b19), shape: BoxShape.circle),
               child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 22))),
@@ -571,8 +573,10 @@ class _CatEarsPainter extends CustomPainter {
 }
 
 class ExplorePage extends StatefulWidget {
-  const ExplorePage({super.key, this.autoFocusSearch = false});
+  const ExplorePage({super.key, this.autoFocusSearch = false, this.shinigamiLoader, this.komikindoLoader, this.komikuLoader});
   final bool autoFocusSearch;
+  @visibleForTesting
+  final Future<List<Manga>> Function(int page, String query, Set<String> genres)? shinigamiLoader, komikindoLoader, komikuLoader;
   @override
   State<ExplorePage> createState() => _ExplorePageState();
 }
@@ -582,16 +586,17 @@ class _ExplorePageState extends State<ExplorePage> {
   final scroll = ScrollController();
   final catalog = ShinigamiCatalog();
   final komikindo = KomikIndo();
+  final komiku = Komiku();
   final List<Manga> items = [];
   Timer? debounce;
-  int page = 0, generation = 0;
-  bool loading = false, shiniMore = true, indoMore = true;
+  int shiniPage = 0, indoPage = 0, komikuPage = 0, generation = 0;
+  bool loading = false, shiniMore = true, indoMore = true, komikuMore = true;
   String query = '', error = '';
   String source = 'Semua';
   @override void initState() {
     super.initState();
     selectedExploreGenres.addListener(onGenresChanged);
-    scroll.addListener(() { if (scroll.position.extentAfter < 500 && !loading && (shiniMore || indoMore)) loadMore(); });
+    scroll.addListener(() { if (scroll.position.extentAfter < 500 && !loading && error.isEmpty && (shiniMore || indoMore || komikuMore)) loadMore(); });
     loadMore();
   }
   @override
@@ -608,13 +613,13 @@ class _ExplorePageState extends State<ExplorePage> {
     debounce = Timer(const Duration(milliseconds: 350), () {
       final next = value.trim();
       if (next == query) return;
-      setState(() { generation++; query = next; page = 0; items.clear(); shiniMore = true; indoMore = true; loading = false; error = ''; });
+      setState(() { generation++; query = next; shiniPage = 0; indoPage = 0; komikuPage = 0; items.clear(); shiniMore = true; indoMore = true; komikuMore = true; loading = false; error = ''; });
       loadMore();
     });
   }
   void onGenresChanged() {
     if (!mounted) return;
-    setState(() { generation++; page = 0; items.clear(); shiniMore = true; indoMore = true; loading = false; error = ''; });
+    setState(() { generation++; shiniPage = 0; indoPage = 0; komikuPage = 0; items.clear(); shiniMore = true; indoMore = true; komikuMore = true; loading = false; error = ''; });
     loadMore();
   }
   void selectSource(String value) {
@@ -651,20 +656,33 @@ class _ExplorePageState extends State<ExplorePage> {
   }
   Future<void> loadMore() async {
     if (loading) return;
-    final thisGeneration = generation, nextPage = page + 1;
+    final thisGeneration = generation;
     final genres = Set<String>.of(selectedExploreGenres.value);
     final previousItems = List<Manga>.of(items);
-    final results = <List<Manga>>[[], []];
-    final rawCounts = <int>[0, 0];
+    final results = <List<Manga>>[[], [], []];
+    final rawCounts = <int>[0, 0, 0];
+    final succeeded = <bool>[false, false, false];
     setState(() { loading = true; error = ''; });
-    var shiniFailed = false, indoFailed = false;
+    var shiniFailed = false, indoFailed = false, komikuFailed = false;
     Future<void> collect(int index, Future<List<Manga>> request) async {
       try {
         final result = await request;
         rawCounts[index] = result.length;
         final List<Manga> matched;
         if (genres.isEmpty) { matched = result; }
-        else if (index == 0) { matched = result.where((item) => matchesAllGenres(item.genres, genres)).toList(); }
+        else if (index == 0 || (index == 2 && query.isEmpty && genres.length == 1)) { matched = index == 0 ? result.where((item) => matchesAllGenres(item.genres, genres)).toList() : result; }
+        else if (index == 2) {
+          matched = [];
+          for (final item in result) {
+            if (!mounted || thisGeneration != generation) return;
+            final info = (await komiku.details(item.id))['data'] as Map<String, dynamic>;
+            final taxonomy = info['taxonomy'] as Map<String, dynamic>;
+            final available = (taxonomy['Genre'] as List<dynamic>).whereType<Map<String, dynamic>>()
+                .map((g) => canonicalGenre(g['name'] as String? ?? '')).toSet();
+            if (matchesAllGenres(available, genres)) matched.add(item);
+            await Future<void>.delayed(const Duration(milliseconds: 200));
+          }
+        }
         else {
           final checks = await Future.wait(result.map((item) async {
             final data = await komikindo.details(item.id);
@@ -678,25 +696,30 @@ class _ExplorePageState extends State<ExplorePage> {
         }
         if (!mounted || thisGeneration != generation) return;
         setState(() {
+          succeeded[index] = true;
           results[index] = matched;
           final seen = previousItems.map((m) => m.id).toSet();
           items..clear()..addAll(previousItems);
-          for (var i = 0; i < results[0].length || i < results[1].length; i++) {
+          for (var i = 0; i < results[0].length || i < results[1].length || i < results[2].length; i++) {
             for (final list in results) { if (i < list.length && seen.add(list[i].id)) items.add(list[i]); }
           }
         });
-      } catch (_) { if (index == 0) { shiniFailed = true; } else { indoFailed = true; } }
+      } catch (_) { if (index == 0) { shiniFailed = true; } else if (index == 1) { indoFailed = true; } else { komikuFailed = true; } }
     }
     await Future.wait<void>([
-      if (shiniMore && source != 'KomikIndo') collect(0, catalog.browse(nextPage, query, genres)),
-      if (indoMore && source != 'Shinigami') collect(1, komikindo.browse(query: query, page: nextPage, genres: genres).then((list) => list.map(Manga.fromKomikIndo).toList())),
+      if (shiniMore && (source == 'Semua' || source == 'Shinigami')) collect(0, widget.shinigamiLoader?.call(shiniPage + 1, query, genres) ?? catalog.browse(shiniPage + 1, query, genres)),
+      if (indoMore && (source == 'Semua' || source == 'KomikIndo')) collect(1, widget.komikindoLoader?.call(indoPage + 1, query, genres) ?? komikindo.browse(query: query, page: indoPage + 1, genres: genres).then((list) => list.map(Manga.fromKomikIndo).toList())),
+      if (komikuMore && (source == 'Semua' || source == 'Komiku')) collect(2, widget.komikuLoader?.call(komikuPage + 1, query, genres) ?? komiku.browse(query: query, page: komikuPage + 1, genres: genres).then((list) => list.map(Manga.fromKomiku).toList())),
     ]);
     if (!mounted || thisGeneration != generation) return;
     setState(() {
-      if (source == 'KomikIndo' || (!shiniFailed && shiniMore && rawCounts[0] < 24)) shiniMore = false;
-      if (source == 'Shinigami' || (!indoFailed && indoMore && rawCounts[1] == 0)) indoMore = false;
-      if (!shiniFailed && !indoFailed) page = nextPage;
-      if (shiniFailed || indoFailed) { error = 'Sebagian sumber gagal dimuat. Coba lagi.'; }
+      if ((source != 'Semua' && source != 'Shinigami') || (!shiniFailed && shiniMore && rawCounts[0] < 24)) shiniMore = false;
+      if ((source != 'Semua' && source != 'KomikIndo') || (!indoFailed && indoMore && rawCounts[1] == 0)) indoMore = false;
+      if ((source != 'Semua' && source != 'Komiku') || (!komikuFailed && komikuMore && (rawCounts[2] == 0 || query.isNotEmpty))) komikuMore = false;
+      if (succeeded[0]) shiniPage++;
+      if (succeeded[1]) indoPage++;
+      if (succeeded[2]) komikuPage++;
+      if (shiniFailed || indoFailed || komikuFailed) { error = 'Sebagian sumber gagal dimuat. Coba lagi.'; }
       loading = false;
     });
   }
@@ -714,7 +737,7 @@ class _ExplorePageState extends State<ExplorePage> {
       ),
       const SizedBox(height: 12),
       SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
-        for (final item in ['Semua', 'Shinigami', 'KomikIndo']) Padding(padding: const EdgeInsets.only(right: 8), child: ChoiceChip(
+        for (final item in ['Semua', 'Shinigami', 'KomikIndo', 'Komiku']) Padding(padding: const EdgeInsets.only(right: 8), child: ChoiceChip(
           label: Text(item), selected: source == item, onSelected: (_) => selectSource(item)))
       ])),
       const SizedBox(height: 8),
@@ -725,7 +748,7 @@ class _ExplorePageState extends State<ExplorePage> {
         }),
       ]),
       const SizedBox(height: 20),
-      if (items.isEmpty && !loading && error.isEmpty && !shiniMore && !indoMore) Center(child: Column(children: [
+      if (items.isEmpty && !loading && error.isEmpty && !shiniMore && !indoMore && !komikuMore) Center(child: Column(children: [
         Image.asset('assets/mora_pencarian_tidak_ditemukan.webp', height: 125, semanticLabel: 'Mora'),
         const Text('Tidak ada judul yang cocok.'),
       ])),
@@ -741,7 +764,7 @@ class _ExplorePageState extends State<ExplorePage> {
       SliverPadding(padding: const EdgeInsets.fromLTRB(20, 20, 20, 104), sliver: SliverToBoxAdapter(child: Column(children: [
         if (loading) const Padding(padding: EdgeInsets.all(16), child: Center(child: MoraLoading())),
         if (error.isNotEmpty) Column(children: [Image.asset('assets/mora_gagal_memuat.webp', height: 90, semanticLabel: 'Mora'), Text(error), TextButton(onPressed: loadMore, child: const Text('Coba lagi'))]),
-        if (!loading && error.isEmpty && (shiniMore || indoMore)) TextButton(onPressed: loadMore, child: const Text('Muat lebih banyak')),
+        if (!loading && error.isEmpty && (shiniMore || indoMore || komikuMore)) TextButton(onPressed: loadMore, child: const Text('Muat lebih banyak')),
       ]))),
     ],
   );

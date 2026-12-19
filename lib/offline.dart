@@ -103,7 +103,7 @@ class OfflineManager extends ChangeNotifier {
         if (_cancelled) throw const _Cancelled();
         status = '${item.chapterLabel} · halaman ${i + 1}/${urls.length}'; notifyListeners();
         final uri = urls[i];
-        final cached = await (_imageOverride?.call(uri) ?? KomoraCache.instance.get(uri, headers: uri.host == 'cdn.shinigami.gg' ? {} : {'Referer': 'https://komikindo.sh/'}));
+        final cached = await (_imageOverride?.call(uri) ?? KomoraCache.instance.get(uri, headers: comicImageHeaders(uri)));
         final length = await cached.length();
         int? available;
         try { available = _freeOverride != null ? await _freeOverride() : await _channel.invokeMethod<int>('freeBytes'); } catch (_) { /* File writes still report storage errors. */ }
