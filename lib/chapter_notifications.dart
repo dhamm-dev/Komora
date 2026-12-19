@@ -116,6 +116,7 @@ List<ChapterData> newFavoriteChapters(List<ChapterData> chapters, Set<String>? k
 }
 
 Future<void> primeFavoriteChapterBaseline(FavoriteComic comic) async {
+  if (isRemovedSource(comic.id)) return;
   try {
     final prefs = await SharedPreferences.getInstance();
     await prefs.reload();
@@ -141,6 +142,7 @@ Future<void> checkFavoriteChapters() async {
   final favorites = await FavoriteStore.all();
   final api = ChapterApi();
   for (final comic in favorites) {
+    if (isRemovedSource(comic.id)) continue;
     try {
       await prefs.reload();
       if (!(prefs.getBool(chapterNotificationsEnabled) ?? false)) return;

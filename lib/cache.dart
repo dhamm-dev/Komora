@@ -147,7 +147,6 @@ class CachedComicImage extends StatefulWidget {
 }
 Map<String, String> comicImageHeaders(Uri uri) {
   if (uri.host == 'cdn.shinigami.gg') return {};
-  if (uri.host == 'thumbnail.komiku.to' || uri.host == 'img.mangaku.top') return {'Referer': 'https://komiku.org/'};
   return {'Referer': 'https://komikindo.sh/'};
 }
 class _CachedComicImageState extends State<CachedComicImage> {

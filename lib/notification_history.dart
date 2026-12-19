@@ -7,8 +7,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'chapters.dart';
 import 'cache.dart';
-import 'komiku.dart';
-import 'komiku_cover.dart';
 
 const _prefix = 'chapter_notification_history_';
 final notificationHistoryChanges = ValueNotifier<int>(0);
@@ -111,8 +109,8 @@ class _NotificationHistoryPageState extends State<NotificationHistoryPage> {
           onDismissed: (_) { setState(() => items.removeAt(index)); NotificationHistory.remove(entry.id); },
           child: ListTile(
             leading: ClipRRect(borderRadius: BorderRadius.circular(8), child: SizedBox(width: 48, height: 64,
-              child: entry.comic.id.startsWith(komikuPrefix)
-                ? KomikuCover(id: entry.comic.id, url: entry.comic.cover)
+              child: isRemovedSource(entry.comic.id)
+                ? const ColoredBox(color: Color(0xff513a30), child: Icon(Icons.menu_book, color: Colors.white70))
                 : entry.comic.cover.startsWith('https://')
                 ? CachedComicImage(url: entry.comic.cover, errorWidget: const ColoredBox(color: Color(0xff513a30), child: Icon(Icons.menu_book, color: Colors.white70)))
                 : const ColoredBox(color: Color(0xff513a30), child: Icon(Icons.menu_book, color: Colors.white70)))),

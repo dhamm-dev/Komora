@@ -9,8 +9,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'reader.dart';
 import 'komikindo.dart';
-import 'komiku.dart';
-import 'komiku_cover.dart';
 import 'cache.dart';
 import 'genres.dart';
 import 'offline.dart';
@@ -20,7 +18,8 @@ import 'new_chapters.dart';
 
 final readingChanges = ValueNotifier<int>(0);
 final favoriteChanges = ValueNotifier<int>(0);
-String comicSource(String id) => id.startsWith(komikuPrefix) ? 'Komiku' : id.startsWith(komikindoPrefix) ? 'KomikIndo' : 'Shinigami';
+bool isRemovedSource(String id) => id.startsWith('komiku:');
+String comicSource(String id) => isRemovedSource(id) ? 'Sumber dihapus' : id.startsWith(komikindoPrefix) ? 'KomikIndo' : 'Shinigami';
 
 class FavoriteComic {
   const FavoriteComic({
@@ -397,8 +396,8 @@ class ComicCover extends StatelessWidget {
   final String url;
   final String? id;
   @override
-  Widget build(BuildContext context) => id?.startsWith(komikuPrefix) == true
-      ? KomikuCover(id: id!, url: url)
+  Widget build(BuildContext context) => id != null && isRemovedSource(id!)
+      ? const ColoredBox(color: Color(0xff513a30), child: Icon(Icons.menu_book, color: Colors.white70))
       : url.startsWith('https://')
       ? CachedComicImage(url: url)
       : const ColoredBox(color: Color(0xff513a30));
@@ -780,8 +779,10 @@ class ChapterApi {
   }
 
   Future<List<ChapterData>> list(String id) async {
-    if (id.startsWith(komikuPrefix)) {
-      return (await Komiku().chapters(id)).map((e) => ChapterData(e.id, e.number, '', releaseDate: e.date)).toList();
+    if (isRemovedSource(id)) {
+      final downloads = (await OfflineManager.instance.all()).where((item) => item.comicId == id).toList()
+        ..sort((a, b) => b.number.compareTo(a.number));
+      return downloads.map((item) => ChapterData(item.chapterId, item.number, '')).toList();
     }
     if (id.startsWith(komikindoPrefix)) {
       return (await KomikIndo().chapters(id))
@@ -813,7 +814,7 @@ class ChapterApi {
   Future<List<Uri>> pages(String id) async {
     final local = await OfflineManager.instance.pages(id);
     if (local != null) return local;
-    if (id.startsWith(komikuPrefix)) return Komiku().pages(id);
+    if (isRemovedSource(id)) throw const FormatException('Sumber ini sudah dihapus. Chapter tidak tersedia offline.');
     if (id.startsWith(komikindoPrefix)) return KomikIndo().pages(id);
     final json = await request('/v1/chapter/detail/$id');
     final data = json['data'] as Map<String, dynamic>;
@@ -853,22 +854,15 @@ class _ChapterListPageState extends State<ChapterListPage> {
   late Future<List<RecommendedComic>> similar;
   bool favorite = false;
   bool favoriteBusy = true;
-  String? portraitCover;
   @override
   void initState() {
     super.initState();
     chapters = api.list(widget.id);
     details =
-        (widget.id.startsWith(komikuPrefix) ? Komiku().details(widget.id) : widget.id.startsWith(komikindoPrefix)
+        (isRemovedSource(widget.id) ? Future.value(<String, dynamic>{}) : widget.id.startsWith(komikindoPrefix)
                 ? KomikIndo().details(widget.id)
                 : api.request('/v1/manga/detail/${widget.id}'))
             .catchError((_) => <String, dynamic>{});
-    if (widget.id.startsWith(komikuPrefix)) {
-      details.then((value) {
-        final cover = (value['data'] as Map<String, dynamic>?)?['cover_url'] as String?;
-        if (mounted && cover != null) setState(() => portraitCover = cover);
-      });
-    }
     similar = loadSimilar();
     FavoriteStore.all().then((items) {
       if (mounted) {
@@ -881,7 +875,7 @@ class _ChapterListPageState extends State<ChapterListPage> {
   }
 
   Future<List<RecommendedComic>> loadSimilar() async {
-    if (widget.id.startsWith(komikuPrefix)) return [];
+    if (isRemovedSource(widget.id)) return [];
     if (widget.id.startsWith(komikindoPrefix)) {
       return (await KomikIndo().similar(widget.id)).where((item) => item.id != widget.id).take(10)
           .map((item) => RecommendedComic(item.id, item.title, item.cover, '')).toList();
@@ -901,7 +895,7 @@ class _ChapterListPageState extends State<ChapterListPage> {
         FavoriteComic(
           id: widget.id,
           title: widget.title,
-          cover: portraitCover ?? widget.cover,
+          cover: widget.cover,
           description: widget.description,
         ),
         next,
@@ -919,7 +913,7 @@ class _ChapterListPageState extends State<ChapterListPage> {
     final record = ReadingRecord(
       id: widget.id,
       title: widget.title,
-      cover: portraitCover ?? widget.cover,
+      cover: widget.cover,
       chapterId: chapter.id,
       chapterLabel: chapter.label,
       page: previous?.chapterId == chapter.id ? previous!.page : 0,
@@ -1179,10 +1173,10 @@ class _ChapterListPageState extends State<ChapterListPage> {
                       padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
                       children: [
                         CoverHero(
-                          cover: widget.cover,
+                          cover: isRemovedSource(widget.id) ? '' : widget.cover,
                           child: Column(
                             children: [
-                              FloatingCover(url: portraitCover ?? widget.cover, id: widget.id),
+                              FloatingCover(url: widget.cover, id: widget.id),
                               const SizedBox(height: 12),
                               Text(
                                 widget.title,
@@ -1234,7 +1228,7 @@ class _ChapterListPageState extends State<ChapterListPage> {
                                   ),
                                   FilledButton.tonalIcon(
                                      onPressed:
-                                         items.isEmpty ||
+                                         isRemovedSource(widget.id) || items.isEmpty ||
                                             OfflineManager.instance.running
                                         ? null
                                         : () => downloadOptions(items, record),
@@ -1245,6 +1239,10 @@ class _ChapterListPageState extends State<ChapterListPage> {
                               ),
                             ],
                           ),
+                        ),
+                        if (isRemovedSource(widget.id)) const Padding(
+                          padding: EdgeInsets.only(top: 16),
+                          child: Text('Sumber ini telah dihapus. Hanya chapter yang sudah diunduh yang dapat dibaca.'),
                         ),
                         const SizedBox(height: 20),
                         Container(

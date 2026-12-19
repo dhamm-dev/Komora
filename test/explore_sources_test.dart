@@ -10,19 +10,18 @@ void main() {
   setUp(() => selectedExploreGenres.value = {});
   tearDown(() => selectedExploreGenres.value = {});
 
-  testWidgets('kegagalan Komiku tidak menyembunyikan sumber lain dan retry melanjutkan halaman masing-masing', (tester) async {
+  testWidgets('kegagalan KomikIndo tidak menyembunyikan sumber lain dan retry melanjutkan halaman masing-masing', (tester) async {
     final shiniCalls = <int>[];
-    var komikuCalls = 0;
+    var indoCalls = 0;
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: ExplorePage(
       shinigamiLoader: (page, _, _) async {
         shiniCalls.add(page);
         return List.generate(24, (i) => comic('shini-$page-$i', 'Shini $page-$i'));
       },
-      komikindoLoader: (_, _, _) async => [],
-      komikuLoader: (_, _, _) async {
-        komikuCalls++;
-        if (komikuCalls == 1) throw StateError('sumber sedang gagal');
-        return [comic('komiku:/manga/a/', 'Komiku A')];
+      komikindoLoader: (_, _, _) async {
+        indoCalls++;
+        if (indoCalls == 1) throw StateError('sumber sedang gagal');
+        return [comic('komikindo:/komik/a/', 'KomikIndo A')];
       },
     ))));
     await tester.pump(); await tester.pump(const Duration(milliseconds: 100));
@@ -32,21 +31,21 @@ void main() {
     await tester.tap(find.text('Coba lagi'));
     await tester.pump(); await tester.pump(const Duration(milliseconds: 100));
     expect(shiniCalls, [1, 2]);
-    expect(komikuCalls, 2);
+    expect(indoCalls, 2);
     expect(find.text('Sebagian sumber gagal dimuat. Coba lagi.'), findsNothing);
   });
 
-  testWidgets('memilih Komiku hanya meminta sumber Komiku', (tester) async {
-    var shini = 0, indo = 0, komiku = 0;
+  testWidgets('memilih KomikIndo hanya meminta sumber KomikIndo', (tester) async {
+    var shini = 0, indo = 0;
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: ExplorePage(
       shinigamiLoader: (_, _, _) async { shini++; return []; },
       komikindoLoader: (_, _, _) async { indo++; return []; },
-      komikuLoader: (_, _, _) async { komiku++; return []; },
     ))));
     await tester.pump(); await tester.pump(const Duration(milliseconds: 100));
-    expect((shini, indo, komiku), (1, 1, 1));
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Komiku'));
+    expect((shini, indo), (1, 1));
+    expect(find.widgetWithText(ChoiceChip, 'Komiku'), findsNothing);
+    await tester.tap(find.widgetWithText(ChoiceChip, 'KomikIndo'));
     await tester.pump(); await tester.pump(const Duration(milliseconds: 100));
-    expect((shini, indo, komiku), (1, 1, 2));
+    expect((shini, indo), (1, 2));
   });
 }
