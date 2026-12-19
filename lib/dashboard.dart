@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'chapters.dart';
 import 'komikindo.dart';
 import 'komiku.dart';
+import 'komiku_cover.dart';
 import 'cache.dart';
 import 'genres.dart';
 import 'notification_history.dart';
@@ -119,6 +120,8 @@ class KomoraDashboard extends StatefulWidget {
   State<KomoraDashboard> createState() => _KomoraDashboardState();
 }
 
+List<Manga> bannerSlides(List<Manga> items) => items.take(5).toList();
+
 class _KomoraDashboardState extends State<KomoraDashboard> {
   static const double headerHeight = 76;
   final catalog = ShinigamiCatalog();
@@ -194,7 +197,7 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
             if (snapshot.hasError) {
               return RetryNotice(onRetry: () => setState(reload));
             }
-            slides = snapshot.data ?? [];
+            slides = bannerSlides(snapshot.data ?? []);
             if (slides.isEmpty) return const Text('Belum ada komik trending.');
             return SizedBox(
               height: 230,
@@ -207,7 +210,7 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
                   child: Stack(
                       fit: StackFit.expand,
                       children: [
-                        Cover(url: slides[i].banner),
+                        Cover(url: slides[i].banner, alignment: Alignment.topCenter),
                         Positioned(top: 44, right: 12, child: SourceBadge(source: slides[i].source)),
                         const DecoratedBox(
                           decoration: BoxDecoration(
@@ -379,7 +382,7 @@ Widget mangaList(
               SizedBox(
                   height: 175,
                   width: 140,
-                  child: Stack(fit: StackFit.expand, children: [Cover(url: items[i].cover),
+                  child: Stack(fit: StackFit.expand, children: [Cover(url: items[i].cover, id: items[i].id),
                     if (!latestUpdates) Positioned(top: 5, right: 5, child: SourceBadge(source: items[i].source)),
                     if (latestUpdates && items[i].chapter != null) Positioned(top: 5, right: 5, child: _Badge(text: '🔥 Ch. ${items[i].chapter}', color: const Color(0xffa72822))),
                      if (latestUpdates && (items[i].rating ?? 0) > 0) Positioned(top: 5, left: 5, child: _Badge(text: '★ ${items[i].rating}', color: const Color(0xdd1f1b19))),
@@ -418,11 +421,15 @@ class _Badge extends StatelessWidget {
 }
 
 class Cover extends StatelessWidget {
-  const Cover({super.key, required this.url});
+  const Cover({super.key, required this.url, this.id, this.alignment = Alignment.center});
   final String url;
+  final String? id;
+  final Alignment alignment;
   @override
-  Widget build(BuildContext context) => url.startsWith('https://')
-      ? CachedComicImage(url: url)
+  Widget build(BuildContext context) => id?.startsWith(komikuPrefix) == true
+      ? KomikuCover(id: id!, url: url)
+      : url.startsWith('https://')
+      ? CachedComicImage(url: url, alignment: alignment)
       : const ColoredBox(color: Color(0xff72503c));
 }
 
@@ -490,7 +497,7 @@ class ReadingShelfCard extends StatelessWidget {
       child: InkWell(onTap: () => Navigator.push(context, MaterialPageRoute<void>(settings: const RouteSettings(name: '/reader'), builder: (_) => ChapterReaderPage(record: record))),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           SizedBox(width: 150, height: 172, child: Stack(fit: StackFit.expand, children: [
-            Cover(url: record.cover),
+            Cover(url: record.cover, id: record.id),
             Positioned(top: 6, right: 6, child: SourceBadge(source: comicSource(record.id))),
             Positioned(bottom: 8, right: 8, child: Container(padding: const EdgeInsets.all(5),
               decoration: const BoxDecoration(color: Color(0xcc211b19), shape: BoxShape.circle),
@@ -758,7 +765,7 @@ class _ExplorePageState extends State<ExplorePage> {
           crossAxisCount: MediaQuery.sizeOf(context).width < 700 ? 3 : (MediaQuery.sizeOf(context).width < 1000 ? 4 : 5),
           mainAxisExtent: 210 + MediaQuery.textScalerOf(context).scale(36), crossAxisSpacing: 12, mainAxisSpacing: 16),
         delegate: SliverChildBuilderDelegate((context, i) => InkWell(onTap: () => openManga(context, items[i]), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Expanded(child: ClipRRect(borderRadius: BorderRadius.circular(14), child: Stack(fit: StackFit.expand, children: [Cover(url: items[i].cover), Positioned(top: 6, right: 6, child: SourceBadge(source: items[i].source))]))),
+          Expanded(child: ClipRRect(borderRadius: BorderRadius.circular(14), child: Stack(fit: StackFit.expand, children: [Cover(url: items[i].cover, id: items[i].id), Positioned(top: 6, right: 6, child: SourceBadge(source: items[i].source))]))),
           const SizedBox(height: 6), SizedBox(height: MediaQuery.textScalerOf(context).scale(36), child: Text(items[i].title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, height: 1.2, fontWeight: FontWeight.bold))),
         ])), childCount: items.length))),
       SliverPadding(padding: const EdgeInsets.fromLTRB(20, 20, 20, 104), sliver: SliverToBoxAdapter(child: Column(children: [

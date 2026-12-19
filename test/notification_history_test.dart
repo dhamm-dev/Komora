@@ -29,9 +29,12 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: NotificationHistoryPage()));
     await tester.pumpAndSettle();
     expect(find.text('Solo Leveling · Chapter 2'), findsOneWidget);
+    expect(find.byIcon(Icons.menu_book), findsNWidgets(2));
+    expect(find.byIcon(Icons.circle), findsNWidgets(2));
     await tester.tap(find.text('Tandai dibaca'));
     await tester.pumpAndSettle();
     expect((await NotificationHistory.all()).every((item) => item.read), isTrue);
+    expect(find.byIcon(Icons.circle), findsNothing);
     await tester.drag(find.text('Solo Leveling · Chapter 2'), const Offset(-500, 0));
     await tester.pumpAndSettle();
     expect(find.text('Solo Leveling · Chapter 2'), findsNothing);

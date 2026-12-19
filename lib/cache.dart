@@ -135,12 +135,14 @@ class KomoraCache {
 }
 
 class CachedComicImage extends StatefulWidget {
-  const CachedComicImage({super.key, required this.url, this.fit = BoxFit.cover, this.semanticLabel, this.onLoaded, this.foregroundColor});
+  const CachedComicImage({super.key, required this.url, this.fit = BoxFit.cover, this.alignment = Alignment.center, this.semanticLabel, this.onLoaded, this.foregroundColor, this.errorWidget});
   final String url;
   final BoxFit fit;
+  final Alignment alignment;
   final String? semanticLabel;
   final VoidCallback? onLoaded;
   final Color? foregroundColor;
+  final Widget? errorWidget;
   @override State<CachedComicImage> createState() => _CachedComicImageState();
 }
 Map<String, String> comicImageHeaders(Uri uri) {
@@ -166,12 +168,12 @@ class _CachedComicImageState extends State<CachedComicImage> {
   @override void initState() { super.initState(); file = load(); }
   @override void didUpdateWidget(CachedComicImage old) { super.didUpdateWidget(old); if (old.url != widget.url) { reported = false; file = load(); } }
   @override Widget build(BuildContext context) => FutureBuilder<File>(future: file, builder: (context, snapshot) {
-    if (snapshot.hasError) return SizedBox(height: 180, child: Center(child: TextButton(style: TextButton.styleFrom(foregroundColor: widget.foregroundColor), onPressed: retry, child: const Text('Coba lagi'))));
+    if (snapshot.hasError) return widget.errorWidget ?? SizedBox(height: 180, child: Center(child: TextButton(style: TextButton.styleFrom(foregroundColor: widget.foregroundColor), onPressed: retry, child: const Text('Coba lagi'))));
     if (!snapshot.hasData) return SizedBox(height: 180, child: Center(child: MoraLoading(size: 55, color: widget.foregroundColor)));
-    return Image.file(snapshot.data!, fit: widget.fit, width: double.infinity, semanticLabel: widget.semanticLabel,
+    return Image.file(snapshot.data!, fit: widget.fit, alignment: widget.alignment, width: double.infinity, semanticLabel: widget.semanticLabel,
       frameBuilder: (context, child, frame, sync) {
         if ((frame != null || sync) && !reported) { reported = true; WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) widget.onLoaded?.call(); }); }
         return child;
-      }, errorBuilder: (_, _, _) => SizedBox(height: 180, child: Center(child: TextButton(style: TextButton.styleFrom(foregroundColor: widget.foregroundColor), onPressed: retry, child: const Text('Gambar gagal. Coba lagi')))));
+      }, errorBuilder: (_, _, _) => widget.errorWidget ?? SizedBox(height: 180, child: Center(child: TextButton(style: TextButton.styleFrom(foregroundColor: widget.foregroundColor), onPressed: retry, child: const Text('Gambar gagal. Coba lagi')))));
   });
 }

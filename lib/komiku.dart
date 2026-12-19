@@ -76,6 +76,19 @@ class Komiku {
   Future<List<KomikuChapter>> chapters(String id) async => parseChapters(await _get(_uri(id, comic: true)));
 
   Future<Map<String, dynamic>> details(String id) async => parseDetails(await _get(_uri(id, comic: true)));
+  static String? parsePortraitCover(String body) {
+    final doc = html.parse(body);
+    final image = doc.querySelector('#Informasi .ims img[itemprop="image"]');
+    final raw = image?.attributes['data-src'] ?? image?.attributes['src'];
+    if (raw == null || raw.trim().isEmpty) return null;
+    final candidate = Uri.tryParse(raw);
+    if (candidate == null) return null;
+    final uri = Uri.https('komiku.org', '/').resolveUri(candidate);
+    if (uri.scheme != 'https' || uri.hasPort || uri.userInfo.isNotEmpty ||
+        !(uri.host == 'komiku.org' || uri.host.endsWith('.komiku.to') || uri.host.endsWith('.komiku.org')) ||
+        uri.path.contains('/asset/img/')) { return null; }
+    return uri.toString();
+  }
   static Map<String, dynamic> parseDetails(String body) {
     final doc = html.parse(body);
     String? field(String label) {
@@ -89,6 +102,7 @@ class Komiku {
     final type = field('tipe')?.toLowerCase();
     final status = field('status')?.toLowerCase() ?? '';
     return {'data': {
+      'cover_url': parsePortraitCover(body),
       'description': doc.querySelector('p.desc')?.text.trim() ?? doc.querySelector('meta[name="description"]')?.attributes['content'] ?? '',
       'format_label': ['manga', 'manhwa', 'manhua'].contains(type) ? type : null,
       'status_label': status.contains('ongoing') ? 'Ongoing' : status.contains('tamat') || status.contains('completed') ? 'Complete' : null,

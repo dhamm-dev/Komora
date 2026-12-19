@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'reader.dart';
 import 'komikindo.dart';
 import 'komiku.dart';
+import 'komiku_cover.dart';
 import 'cache.dart';
 import 'genres.dart';
 import 'offline.dart';
@@ -280,7 +281,7 @@ class _FavoritesPageState extends State<FavoritesPage> with WidgetsBindingObserv
                     leading: ClipRRect(borderRadius: BorderRadius.circular(8), child: SizedBox(
                       width: 56,
                       height: 72,
-                      child: ComicCover(url: item.cover),
+                      child: ComicCover(url: item.cover, id: item.id),
                     )),
                     title: Text(item.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
                     subtitle: Align(alignment: Alignment.centerLeft, child: LibrarySourceLabel(
@@ -314,7 +315,7 @@ class _FavoritesPageState extends State<FavoritesPage> with WidgetsBindingObserv
                     leading: ClipRRect(borderRadius: BorderRadius.circular(8), child: SizedBox(
                       width: 56,
                       height: 72,
-                      child: ComicCover(url: item.cover),
+                      child: ComicCover(url: item.cover, id: item.id),
                     )),
                     title: Text(item.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
                     subtitle: Text(
@@ -337,7 +338,7 @@ class _FavoritesPageState extends State<FavoritesPage> with WidgetsBindingObserv
                     leading: ClipRRect(borderRadius: BorderRadius.circular(8), child: SizedBox(
                       width: 56,
                       height: 72,
-                      child: ComicCover(url: item.cover),
+                      child: ComicCover(url: item.cover, id: item.comicId),
                     )),
                     title: Text(item.comicTitle, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
                     subtitle: Text(
@@ -392,10 +393,13 @@ class LibrarySourceLabel extends StatelessWidget {
 }
 
 class ComicCover extends StatelessWidget {
-  const ComicCover({super.key, required this.url});
+  const ComicCover({super.key, required this.url, this.id});
   final String url;
+  final String? id;
   @override
-  Widget build(BuildContext context) => url.startsWith('https://')
+  Widget build(BuildContext context) => id?.startsWith(komikuPrefix) == true
+      ? KomikuCover(id: id!, url: url)
+      : url.startsWith('https://')
       ? CachedComicImage(url: url)
       : const ColoredBox(color: Color(0xff513a30));
 }
@@ -498,8 +502,9 @@ class _CoverHeroState extends State<CoverHero> {
 }
 
 class FloatingCover extends StatefulWidget {
-  const FloatingCover({super.key, required this.url});
+  const FloatingCover({super.key, required this.url, this.id});
   final String url;
+  final String? id;
   @override
   State<FloatingCover> createState() => _FloatingCoverState();
 }
@@ -554,7 +559,7 @@ class _FloatingCoverState extends State<FloatingCover>
           child: SizedBox(
             width: 170,
             height: 238,
-            child: ComicCover(url: widget.url),
+            child: ComicCover(url: widget.url, id: widget.id),
           ),
         ),
       ),
@@ -848,6 +853,7 @@ class _ChapterListPageState extends State<ChapterListPage> {
   late Future<List<RecommendedComic>> similar;
   bool favorite = false;
   bool favoriteBusy = true;
+  String? portraitCover;
   @override
   void initState() {
     super.initState();
@@ -857,6 +863,12 @@ class _ChapterListPageState extends State<ChapterListPage> {
                 ? KomikIndo().details(widget.id)
                 : api.request('/v1/manga/detail/${widget.id}'))
             .catchError((_) => <String, dynamic>{});
+    if (widget.id.startsWith(komikuPrefix)) {
+      details.then((value) {
+        final cover = (value['data'] as Map<String, dynamic>?)?['cover_url'] as String?;
+        if (mounted && cover != null) setState(() => portraitCover = cover);
+      });
+    }
     similar = loadSimilar();
     FavoriteStore.all().then((items) {
       if (mounted) {
@@ -889,7 +901,7 @@ class _ChapterListPageState extends State<ChapterListPage> {
         FavoriteComic(
           id: widget.id,
           title: widget.title,
-          cover: widget.cover,
+          cover: portraitCover ?? widget.cover,
           description: widget.description,
         ),
         next,
@@ -907,7 +919,7 @@ class _ChapterListPageState extends State<ChapterListPage> {
     final record = ReadingRecord(
       id: widget.id,
       title: widget.title,
-      cover: widget.cover,
+      cover: portraitCover ?? widget.cover,
       chapterId: chapter.id,
       chapterLabel: chapter.label,
       page: previous?.chapterId == chapter.id ? previous!.page : 0,
@@ -1170,7 +1182,7 @@ class _ChapterListPageState extends State<ChapterListPage> {
                           cover: widget.cover,
                           child: Column(
                             children: [
-                              FloatingCover(url: widget.cover),
+                              FloatingCover(url: portraitCover ?? widget.cover, id: widget.id),
                               const SizedBox(height: 12),
                               Text(
                                 widget.title,

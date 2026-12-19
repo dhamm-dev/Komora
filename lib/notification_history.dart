@@ -6,6 +6,9 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'chapters.dart';
+import 'cache.dart';
+import 'komiku.dart';
+import 'komiku_cover.dart';
 
 const _prefix = 'chapter_notification_history_';
 final notificationHistoryChanges = ValueNotifier<int>(0);
@@ -107,7 +110,13 @@ class _NotificationHistoryPageState extends State<NotificationHistoryPage> {
             child: const Icon(Icons.delete_outline)),
           onDismissed: (_) { setState(() => items.removeAt(index)); NotificationHistory.remove(entry.id); },
           child: ListTile(
-            leading: Icon(entry.read ? Icons.notifications_none : Icons.notifications_active),
+            leading: ClipRRect(borderRadius: BorderRadius.circular(8), child: SizedBox(width: 48, height: 64,
+              child: entry.comic.id.startsWith(komikuPrefix)
+                ? KomikuCover(id: entry.comic.id, url: entry.comic.cover)
+                : entry.comic.cover.startsWith('https://')
+                ? CachedComicImage(url: entry.comic.cover, errorWidget: const ColoredBox(color: Color(0xff513a30), child: Icon(Icons.menu_book, color: Colors.white70)))
+                : const ColoredBox(color: Color(0xff513a30), child: Icon(Icons.menu_book, color: Colors.white70)))),
+            trailing: entry.read ? null : Icon(Icons.circle, size: 10, color: Theme.of(context).colorScheme.primary, semanticLabel: 'Belum dibaca'),
             title: Text('Chapter baru tersedia!', style: TextStyle(fontWeight: entry.read ? FontWeight.normal : FontWeight.bold)),
             subtitle: Text('${entry.comic.title} · ${entry.chapterLabel}'),
             onTap: () async {

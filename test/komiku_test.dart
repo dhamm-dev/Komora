@@ -46,6 +46,13 @@ void main() {
     expect(data['status_label'], 'Ongoing');
     expect((data['taxonomy'] as Map)['Genre'], [{'name': 'Action'}]);
   });
+  test('cover detail memakai gambar seri dan menolak URL asing atau placeholder', () {
+    expect(Komiku.parsePortraitCover('<section id="Informasi"><div class="ims"><img itemprop="image" src="https://thumbnail.komiku.to/cover.webp?w=500"></div></section>'),
+      'https://thumbnail.komiku.to/cover.webp?w=500');
+    expect(Komiku.parsePortraitCover('<section id="Informasi"><div class="ims"><img itemprop="image" src="https://example.com/a.jpg"></div></section>'), isNull);
+    expect(Komiku.parsePortraitCover('<section id="Informasi"><div class="ims"><img itemprop="image" src="/asset/img/lazy.jpg"></div></section>'), isNull);
+    expect(Komiku.parsePortraitCover(''), isNull);
+  });
   test('reader mengurutkan halaman komik dan mengabaikan promosi serta host asing', () {
     final pages = Komiku.parsePages('''<div id="Baca_Komik">
       <img src="https://komiku.org/asset/img/opening.webp">

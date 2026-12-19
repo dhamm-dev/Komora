@@ -5,6 +5,11 @@ import 'package:komora/dashboard.dart';
 import 'package:komora/chapters.dart';
 
 void main() {
+  test('banner dibatasi lima tanpa mengubah daftar sumber', () {
+    final items = List.generate(8, (i) => Manga(id: '$i', title: '$i', cover: '', banner: '', description: ''));
+    expect(bannerSlides(items).map((item) => item.id), ['0', '1', '2', '3', '4']);
+    expect(items.length, 8);
+  });
   for (final size in [const Size(320, 640), const Size(390, 844), const Size(700, 900)]) {
     testWidgets('header dan banner bertemu pada lebar ${size.width}', (tester) async {
       tester.view.physicalSize = size;
