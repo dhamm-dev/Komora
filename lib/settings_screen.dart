@@ -26,13 +26,11 @@ class KomoraSettings extends StatefulWidget {
 class _KomoraSettingsState extends State<KomoraSettings> {
   static const channel = MethodChannel('dev.dhamm.komora/updates');
   static const colors = <(String, int)>[('Oranye', 0xffff8b36), ('Merah', 0xffd04c43), ('Biru', 0xff236ba5), ('Hijau', 0xff218460), ('Ungu', 0xff7954a7)];
-  late Future<int> cacheSize;
   late Future<String> version;
   bool working = false;
   bool notificationWorking = false;
   @override void initState() {
     super.initState();
-    cacheSize = KomoraCache.instance.size();
     version = channel.invokeMethod<String>('version').then((v) => v ?? '?').catchError((_) => '?');
   }
   void message(String text) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text))); }
@@ -50,7 +48,7 @@ class _KomoraSettingsState extends State<KomoraSettings> {
   }
   Future<void> clearCache() async {
     setState(() => working = true);
-    try { await KomoraCache.instance.clear(); if (mounted) setState(() => cacheSize = KomoraCache.instance.size()); message('Cache berhasil dihapus.'); }
+    try { await KomoraCache.instance.clear(); message('Cache berhasil dihapus.'); }
     catch (_) { message('Cache tidak dapat dihapus.'); }
     finally { if (mounted) setState(() => working = false); }
   }
@@ -134,7 +132,7 @@ class _KomoraSettingsState extends State<KomoraSettings> {
         if (notificationWorking) const LinearProgressIndicator(),
       ]),
       const SizedBox(height: 24), section(context, [Text('Penyimpanan & riwayat', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
-      const SizedBox(height: 12), FutureBuilder<int>(future: cacheSize, builder: (context, data) => Text(data.hasData ? 'Cache: ${(data.data! / 1000000).toStringAsFixed(1)} / 300 MB' : 'Menghitung cache...')),
+      const SizedBox(height: 12),
       const SizedBox(height: 8), FutureBuilder<int>(future: OfflineManager.instance.size(), builder: (context, data) => Text(data.hasData ? 'Unduhan offline: ${(data.data! / 1000000).toStringAsFixed(1)} MB' : 'Menghitung unduhan...')),
       TextButton(onPressed: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => Scaffold(appBar: AppBar(title: const Text('Unduhan')), body: const FavoritesPage(initialTab: 2)))), child: const Text('Kelola unduhan')),
       const SizedBox(height: 8), Wrap(spacing: 8, children: [OutlinedButton.icon(onPressed: working ? null : clearCache, icon: const Icon(Icons.delete_outline), label: const Text('Hapus cache')),

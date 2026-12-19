@@ -67,15 +67,21 @@ class KomikIndo {
     final parsedRating = num.tryParse((ratingNode?.attributes['content'] ?? ratingNode?.text ?? '').trim());
     final rating = parsedRating != null && parsedRating > 0 && parsedRating <= 10 ? parsedRating : null;
     String? status;
+    String? format;
     for (final label in doc.querySelectorAll('b')) {
       if (label.text.trim().toLowerCase() == 'status:') {
         final value = label.parent?.text.replaceAll(RegExp(r'\s+'), ' ').trim().toLowerCase() ?? '';
         if (value.contains('berjalan') || value.contains('ongoing')) status = 'Ongoing';
         if (value.contains('tamat') || value.contains('complete') || value.contains('selesai')) status = 'Complete';
-        break;
+      }
+      if (label.text.trim().toLowerCase().replaceAll(':', '') == 'jenis komik' || label.text.trim().toLowerCase().replaceAll(':', '') == 'type') {
+        final value = clean(label.parent?.text ?? '').toLowerCase();
+        for (final name in ['manhwa', 'manhua', 'manga']) {
+          if (RegExp('\\b$name\\b').hasMatch(value)) { format = name; break; }
+        }
       }
     }
-    return {'data': {'description': description, 'status_label': status, 'user_rate': rating, 'taxonomy': {'Genre': genres}}};
+    return {'data': {'description': description, 'status_label': status, 'format_label': format, 'user_rate': rating, 'taxonomy': {'Genre': genres}}};
   }
   Future<List<KomikIndoComic>> similar(String id) async => parseSimilar(await _get(_url(_path(id))));
   static List<KomikIndoComic> parseSimilar(String body) {

@@ -10,6 +10,7 @@ import 'package:workmanager/workmanager.dart';
 
 import 'chapters.dart';
 import 'notification_history.dart';
+import 'new_chapters.dart';
 
 const chapterNotificationsEnabled = 'chapter_notifications_enabled';
 const _taskName = 'favorite_chapter_check';
@@ -159,6 +160,7 @@ Future<void> checkFavoriteChapters() async {
         final hash = sha256.convert(utf8.encode('${comic.id}\u0000${chapter.id}')).bytes;
         final notificationId = ((hash[0] & 0x7f) << 24) | (hash[1] << 16) | (hash[2] << 8) | hash[3];
         final historyId = notificationHistoryId(comic.id, chapter.id);
+        await NewChapterStore.add(NewChapter(comic.id, chapter.id, chapter.label, chapter.number));
         await NotificationHistory.add(ChapterNotification(id: historyId, comic: comic,
           chapterLabel: chapter.label, createdAt: DateTime.now()));
         await _notifications.show(

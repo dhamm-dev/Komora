@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show setEquals;
 
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
@@ -586,6 +587,7 @@ class _ExplorePageState extends State<ExplorePage> {
   int page = 0, generation = 0;
   bool loading = false, shiniMore = true, indoMore = true;
   String query = '', error = '';
+  String source = 'Semua';
   @override void initState() {
     super.initState();
     selectedExploreGenres.addListener(onGenresChanged);
@@ -614,6 +616,38 @@ class _ExplorePageState extends State<ExplorePage> {
     if (!mounted) return;
     setState(() { generation++; page = 0; items.clear(); shiniMore = true; indoMore = true; loading = false; error = ''; });
     loadMore();
+  }
+  void selectSource(String value) {
+    if (source == value) return;
+    setState(() { source = value; });
+    onGenresChanged();
+  }
+  Future<void> openGenreFilter() async {
+    final draft = Set<String>.of(selectedExploreGenres.value);
+    var filter = '';
+    final result = await showModalBottomSheet<Set<String>>(
+      context: context, isScrollControlled: true,
+      builder: (context) => StatefulBuilder(builder: (context, update) => SafeArea(child: Padding(
+        padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.viewInsetsOf(context).bottom + 16),
+        child: SizedBox(height: MediaQuery.sizeOf(context).height * .65, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Filter Genre', style: Theme.of(context).textTheme.titleLarge),
+          const SizedBox(height: 12),
+          TextField(onChanged: (value) => update(() => filter = value.trim().toLowerCase()), decoration: const InputDecoration(labelText: 'Cari genre', prefixIcon: Icon(Icons.search))),
+          const SizedBox(height: 12),
+          Expanded(child: SingleChildScrollView(child: Wrap(spacing: 8, runSpacing: 4, children: [
+            for (final genre in {...genreLabels.keys, ...draft})
+              if ((genreLabels[genre] ?? genre).toLowerCase().contains(filter))
+                FilterChip(label: Text(genreLabels[genre] ?? genre), selected: draft.contains(genre), onSelected: (enabled) => update(() { if (enabled) { draft.add(genre); } else { draft.remove(genre); } })),
+          ]))),
+          Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+            TextButton(onPressed: () => update(draft.clear), child: const Text('Reset')),
+            const SizedBox(width: 8), FilledButton(onPressed: () => Navigator.pop(context, draft), child: const Text('Terapkan')),
+          ]),
+        ])),
+      ))),
+    );
+    if (!mounted || result == null || setEquals(result, selectedExploreGenres.value)) return;
+    selectedExploreGenres.value = result;
   }
   Future<void> loadMore() async {
     if (loading) return;
@@ -654,13 +688,13 @@ class _ExplorePageState extends State<ExplorePage> {
       } catch (_) { if (index == 0) { shiniFailed = true; } else { indoFailed = true; } }
     }
     await Future.wait<void>([
-      if (shiniMore) collect(0, catalog.browse(nextPage, query, genres)),
-      if (indoMore) collect(1, komikindo.browse(query: query, page: nextPage, genres: genres).then((list) => list.map(Manga.fromKomikIndo).toList())),
+      if (shiniMore && source != 'KomikIndo') collect(0, catalog.browse(nextPage, query, genres)),
+      if (indoMore && source != 'Shinigami') collect(1, komikindo.browse(query: query, page: nextPage, genres: genres).then((list) => list.map(Manga.fromKomikIndo).toList())),
     ]);
     if (!mounted || thisGeneration != generation) return;
     setState(() {
-      if (!shiniFailed && shiniMore && rawCounts[0] < 24) shiniMore = false;
-      if (!indoFailed && indoMore && rawCounts[1] == 0) indoMore = false;
+      if (source == 'KomikIndo' || (!shiniFailed && shiniMore && rawCounts[0] < 24)) shiniMore = false;
+      if (source == 'Shinigami' || (!indoFailed && indoMore && rawCounts[1] == 0)) indoMore = false;
       if (!shiniFailed && !indoFailed) page = nextPage;
       if (shiniFailed || indoFailed) { error = 'Sebagian sumber gagal dimuat. Coba lagi.'; }
       loading = false;
@@ -680,12 +714,16 @@ class _ExplorePageState extends State<ExplorePage> {
       ),
       const SizedBox(height: 12),
       SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
-        for (final genre in {...genreLabels.keys, ...selectedExploreGenres.value}) Padding(padding: const EdgeInsets.only(right: 8), child: FilterChip(
-          label: Text(genreLabels[genre] ?? genre), selected: selectedExploreGenres.value.contains(genre), onSelected: (enabled) {
-            final next = Set<String>.of(selectedExploreGenres.value); if (enabled) { next.add(genre); } else { next.remove(genre); }
-            selectedExploreGenres.value = next;
-          }))
+        for (final item in ['Semua', 'Shinigami', 'KomikIndo']) Padding(padding: const EdgeInsets.only(right: 8), child: ChoiceChip(
+          label: Text(item), selected: source == item, onSelected: (_) => selectSource(item)))
       ])),
+      const SizedBox(height: 8),
+      OutlinedButton.icon(onPressed: openGenreFilter, icon: const Icon(Icons.tune), label: Text('Filter Genre${selectedExploreGenres.value.isEmpty ? '' : ' · ${selectedExploreGenres.value.length}'}')),
+      if (selectedExploreGenres.value.isNotEmpty) Wrap(spacing: 8, children: [
+        for (final genre in selectedExploreGenres.value) InputChip(label: Text(genreLabels[genre] ?? genre), onDeleted: () {
+          selectedExploreGenres.value = Set.of(selectedExploreGenres.value)..remove(genre);
+        }),
+      ]),
       const SizedBox(height: 20),
       if (items.isEmpty && !loading && error.isEmpty && !shiniMore && !indoMore) Center(child: Column(children: [
         Image.asset('assets/mora_pencarian_tidak_ditemukan.webp', height: 125, semanticLabel: 'Mora'),

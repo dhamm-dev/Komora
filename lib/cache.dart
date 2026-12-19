@@ -41,20 +41,39 @@ class KomoraCache {
     return result;
   }
   Future<List<File>> _files() async => (await (await _directory()).list().toList()).whereType<File>().where((f) => f.path.endsWith('.cache')).toList();
+  File _expiry(File file) => File('${file.path}.expiry');
+  Future<void> _deleteEntry(File file) async {
+    if (await file.exists()) await file.delete();
+    final expiry = _expiry(file);
+    if (await expiry.exists()) await expiry.delete();
+  }
+  Future<void> pruneExpired() => _locked(() async {
+    final now = DateTime.now();
+    for (final file in await _files()) {
+      try {
+        final expiry = _expiry(file);
+        final value = await expiry.exists() ? int.tryParse(await expiry.readAsString()) : null;
+        final deadline = value == null
+          ? (await file.stat()).modified.add(const Duration(days: 7))
+          : DateTime.fromMillisecondsSinceEpoch(value);
+        if (!now.isBefore(deadline)) await _deleteEntry(file);
+      } on FileSystemException { /* An evicted entry can disappear between operations. */ }
+    }
+  });
   Future<int> size() => _locked(() async {
     var total = 0;
     for (final file in await _files()) { if (await file.exists()) total += await file.length(); }
     return total;
   });
   Future<void> clear() => _locked(() async {
-    for (final file in await _files()) { if (await file.exists()) await file.delete(); }
+    for (final file in await _files()) { await _deleteEntry(file); }
     PaintingBinding.instance.imageCache.clear();
     PaintingBinding.instance.imageCache.clearLiveImages();
   });
   Future<void> remove(Uri uri, {Map<String, String> headers = const {}}) => _locked(() async {
     final key = sha256.convert(utf8.encode('${uri.toString()}|${headers.entries.map((e) => '${e.key}:${e.value}').join('|')}')).toString();
     final file = File('${(await _directory()).path}/$key.cache');
-    if (await file.exists()) await file.delete();
+    await _deleteEntry(file);
     PaintingBinding.instance.imageCache.clear();
   });
   Future<File> get(Uri uri, {Duration ttl = const Duration(days: 7), Map<String, String> headers = const {}}) {
@@ -71,7 +90,7 @@ class KomoraCache {
     final cached = await _locked(() async {
       if (!await file.exists()) return false;
       final stat = await file.stat();
-      if (DateTime.now().difference(stat.modified) > ttl) { await file.delete(); return false; }
+      if (DateTime.now().difference(stat.modified) > ttl) { await _deleteEntry(file); return false; }
       await file.setLastAccessed(DateTime.now()); return true;
     });
     if (cached) return file;
@@ -102,10 +121,13 @@ class KomoraCache {
         entries.sort((a, b) => a.$2.accessed.compareTo(b.$2.accessed));
         for (final entry in entries) {
           if (used + data.length <= _limit) break;
-          if (await entry.$1.exists()) { await entry.$1.delete(); used -= entry.$2.size; }
+          if (await entry.$1.exists()) { await _deleteEntry(entry.$1); used -= entry.$2.size; }
         }
-        try { await file.writeAsBytes(data, flush: true); }
-        catch (_) { if (await file.exists()) await file.delete(); rethrow; }
+        try {
+          await file.writeAsBytes(data, flush: true);
+          await _expiry(file).writeAsString('${DateTime.now().add(ttl).millisecondsSinceEpoch}', flush: true);
+        }
+        catch (_) { await _deleteEntry(file); rethrow; }
         return file;
       });
     } finally { client.close(force: true); _release(); }

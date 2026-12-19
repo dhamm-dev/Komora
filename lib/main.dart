@@ -11,6 +11,7 @@ import 'settings_screen.dart';
 import 'genres.dart';
 import 'liquid_nav.dart';
 import 'chapter_notifications.dart';
+import 'cache.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -44,12 +45,15 @@ class _KomoraState extends State<Komora> with WidgetsBindingObserver {
   final messengerKey = GlobalKey<ScaffoldMessengerState>();
   late Appearance appearance;
   Timer? updateTimer;
+  Timer? cacheTimer;
   String? lastUpdateNotice;
   @override
   void initState() {
     super.initState();
     exploreNavigationRequests.addListener(openExplore);
     WidgetsBinding.instance.addObserver(this);
+    unawaited(KomoraCache.instance.pruneExpired().catchError((_) {}));
+    cacheTimer = Timer.periodic(const Duration(hours: 6), (_) => unawaited(KomoraCache.instance.pruneExpired().catchError((_) {})));
     updateTimer = Timer.periodic(const Duration(minutes: 15), (_) {
       if (widget.prefs.getBool('auto_update_download') ?? false) checkUpdates();
     });
@@ -69,7 +73,7 @@ class _KomoraState extends State<Komora> with WidgetsBindingObserver {
     setState(() { if (target != page) pageDirection = target > page ? 1 : -1; page = target; focusExploreSearch = focusSearch; });
   }
   void openExplore() => navigateTo(1);
-  @override void dispose() { exploreNavigationRequests.removeListener(openExplore); updateTimer?.cancel(); WidgetsBinding.instance.removeObserver(this); appearance.removeListener(refreshAppearance); appearance.dispose(); super.dispose(); }
+  @override void dispose() { exploreNavigationRequests.removeListener(openExplore); updateTimer?.cancel(); cacheTimer?.cancel(); WidgetsBinding.instance.removeObserver(this); appearance.removeListener(refreshAppearance); appearance.dispose(); super.dispose(); }
   @override void didChangeAppLifecycleState(AppLifecycleState state) { if (state == AppLifecycleState.resumed) checkUpdates(); }
   Future<void> checkUpdates() async {
     if (updates.busy) return;

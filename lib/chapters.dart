@@ -14,6 +14,7 @@ import 'genres.dart';
 import 'offline.dart';
 import 'chapter_notifications.dart';
 import 'mora_loading.dart';
+import 'new_chapters.dart';
 
 final readingChanges = ValueNotifier<int>(0);
 final favoriteChanges = ValueNotifier<int>(0);
@@ -76,15 +77,20 @@ class FavoritesPage extends StatefulWidget {
   State<FavoritesPage> createState() => _FavoritesPageState();
 }
 
-class _FavoritesPageState extends State<FavoritesPage> {
+class _FavoritesPageState extends State<FavoritesPage> with WidgetsBindingObserver {
   late int tab;
   String query = '';
   bool alphabetical = false;
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     tab = widget.initialTab.clamp(0, 2);
   }
+  @override void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) setState(() {});
+  }
+  @override void dispose() { WidgetsBinding.instance.removeObserver(this); super.dispose(); }
 
   Future<void> openOffline(OfflineChapter item) async {
     final records = await ReadingStore.all();
@@ -117,12 +123,14 @@ class _FavoritesPageState extends State<FavoritesPage> {
       favoriteChanges,
       readingChanges,
       OfflineManager.instance,
+      newChapterChanges,
     ]),
     builder: (context, _) => FutureBuilder<List<Object>>(
       future: Future.wait<Object>([
         FavoriteStore.all(),
         ReadingStore.all(),
         OfflineManager.instance.all(),
+        NewChapterStore.all(),
       ]),
       builder: (context, snapshot) {
         if (!snapshot.hasData) {
@@ -137,6 +145,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
         final downloads = List<OfflineChapter>.of(
           snapshot.data![2] as List<OfflineChapter>,
         );
+        final newChapters = snapshot.data![3] as List<NewChapter>;
         if (alphabetical) {
           favorites.sort((a, b) => a.title.compareTo(b.title));
           history.sort((a, b) => a.title.compareTo(b.title));
@@ -277,7 +286,14 @@ class _FavoritesPageState extends State<FavoritesPage> {
                           ? 'KomikIndo'
                           : 'Shinigami',
                     )),
-                    trailing: const Icon(Icons.chevron_right),
+                    trailing: newChapters.any((chapter) => chapter.comicId == item.id)
+                      ? Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
+                          Text('NEW CHAPTER', style: Theme.of(context).textTheme.labelSmall?.copyWith(color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.bold)),
+                          Text(newChapters.firstWhere((chapter) => chapter.comicId == item.id).label, style: Theme.of(context).textTheme.labelSmall),
+                          if (newChapters.where((chapter) => chapter.comicId == item.id).length > 1)
+                            Text('${newChapters.where((chapter) => chapter.comicId == item.id).length} baru', style: Theme.of(context).textTheme.labelSmall),
+                        ])
+                      : const Icon(Icons.chevron_right),
                     onTap: () => Navigator.push(
                       context,
                       MaterialPageRoute<void>(
@@ -460,7 +476,11 @@ class _CoverHeroState extends State<CoverHero> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final tint = dominant ?? colors.primary;
-    return Container(
+    return ClipRRect(borderRadius: BorderRadius.circular(24), child: Stack(children: [
+      Positioned.fill(child: ImageFiltered(imageFilter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        child: ComicCover(url: widget.cover))),
+      Positioned.fill(child: ColoredBox(color: colors.surface.withValues(alpha: .82))),
+      Container(
       width: double.infinity,
     padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 16),
       decoration: BoxDecoration(
@@ -469,16 +489,13 @@ class _CoverHeroState extends State<CoverHero> {
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: [
-            Color.alphaBlend(
-              tint.withValues(alpha: .22),
-              colors.surfaceContainerHighest,
-            ),
-            colors.surfaceContainerHighest,
+            tint.withValues(alpha: .24),
+            colors.surface.withValues(alpha: .70),
           ],
         ),
       ),
       child: widget.child,
-    );
+    )]));
   }
 }
 
@@ -498,7 +515,7 @@ class _FloatingCoverState extends State<FloatingCover>
     super.initState();
     motion = AnimationController(
       vsync: this,
-      duration: const Duration(seconds: 4),
+      duration: const Duration(seconds: 7),
     );
     SharedPreferences.getInstance().then((prefs) {
       if (mounted) { motionEnabled = prefs.getBool('motion_enabled') ?? true; syncMotion(); }
@@ -531,14 +548,14 @@ class _FloatingCoverState extends State<FloatingCover>
       AnimatedBuilder(
         animation: motion,
         builder: (context, child) => Transform.translate(
-          offset: Offset(0, math.sin(motion.value * math.pi * 2) * 5),
-          child: child,
+          offset: Offset(0, math.sin(motion.value * math.pi * 2) * 2),
+          child: Transform.rotate(angle: math.sin(motion.value * math.pi * 2) * .022, child: child),
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(14),
           child: SizedBox(
-            width: 150,
-            height: 210,
+            width: 170,
+            height: 238,
             child: ComicCover(url: widget.url),
           ),
         ),
@@ -1159,10 +1176,6 @@ class _ChapterListPageState extends State<ChapterListPage> {
                                     ?.copyWith(fontWeight: FontWeight.w800),
                               ),
                               const SizedBox(height: 10),
-                              Wrap(spacing: 8, runSpacing: 6, alignment: WrapAlignment.center, children: [
-                                Chip(label: Text(widget.id.startsWith(komikindoPrefix) ? 'KomikIndo' : 'Shinigami')),
-                                Chip(label: Text('${items.length} chapter')),
-                              ]),
                               FutureBuilder<Map<String, dynamic>>(
                                 future: details,
                                 builder: (context, data) {
@@ -1172,9 +1185,14 @@ class _ChapterListPageState extends State<ChapterListPage> {
                                   final rating = json?['user_rate'];
                                   final rawStatus = json?['status'];
                                   final status = json?['status_label'] as String? ?? shinigamiStatus(rawStatus is int ? rawStatus : null) ?? 'Status belum diketahui';
-                                  return Wrap(spacing: 8, alignment: WrapAlignment.center, children: [
-                                    Chip(label: Text(status)),
-                                    if (rating is num && rating > 0 && rating <= 10) Chip(label: Text('★ $rating')),
+                                  final formats = ((json?['taxonomy'] as Map<String, dynamic>?)?['Format'] as List<dynamic>? ?? []).whereType<Map<String, dynamic>>().map((e) => e['name']).whereType<String>();
+                                  final format = json?['format_label'] as String? ?? formats.where((name) => ['manga', 'manhwa', 'manhua'].contains(name.toLowerCase())).firstOrNull;
+                                  return Wrap(spacing: 6, runSpacing: 4, alignment: WrapAlignment.center, children: [
+                                    Chip(label: Text(widget.id.startsWith(komikindoPrefix) ? 'KomikIndo' : 'Shinigami'), backgroundColor: const Color(0xff256151), labelStyle: const TextStyle(color: Colors.white)),
+                                    if (format != null) Chip(label: Text('${format[0].toUpperCase()}${format.substring(1).toLowerCase()}'), avatar: const Icon(Icons.menu_book, size: 16)),
+                                    Chip(label: Text('${items.length} chapter')),
+                                    Chip(label: Text(status), backgroundColor: status == 'Ongoing' ? const Color(0xff256143) : status == 'Complete' ? const Color(0xff34577a) : null, labelStyle: status == 'Ongoing' || status == 'Complete' ? const TextStyle(color: Colors.white) : null),
+                                    if (rating is num && rating > 0 && rating <= 10) Chip(label: Text('★ $rating'), labelStyle: const TextStyle(color: Color(0xffd4a329))),
                                   ]);
                                 },
                               ),
@@ -1456,6 +1474,7 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
   void initState() {
     super.initState();
     record = widget.record;
+    unawaited(NewChapterStore.markOpened(record.id, record.chapterId));
     page = record.page;
     pages = ChapterApi().pages(record.chapterId);
     chapterListFuture = ChapterApi().list(record.id);
@@ -1469,6 +1488,7 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
   }
 
   Future<void> goToChapter(ChapterData chapter) async {
+    unawaited(NewChapterStore.markOpened(record.id, chapter.id));
     if (progressSaveTimer?.isActive == true) { progressSaveTimer?.cancel(); save(); }
     final next = ReadingRecord(
       id: record.id,
@@ -1549,6 +1569,7 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
         initialPage: page,
         onOpenComic: openComicDetails,
         onChapterPosition: (chapter, value) {
+          if (record.chapterId != chapter.id) unawaited(NewChapterStore.markOpened(record.id, chapter.id));
           page = value;
           record = ReadingRecord(
             id: record.id,
