@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'reader.dart';
 import 'komikindo.dart';
+import 'webtoon.dart';
 import 'cache.dart';
 import 'genres.dart';
 import 'offline.dart';
@@ -19,7 +20,7 @@ import 'new_chapters.dart';
 final readingChanges = ValueNotifier<int>(0);
 final favoriteChanges = ValueNotifier<int>(0);
 bool isRemovedSource(String id) => id.startsWith('komiku:');
-String comicSource(String id) => isRemovedSource(id) ? 'Sumber dihapus' : id.startsWith(komikindoPrefix) ? 'KomikIndo' : 'Shinigami';
+String comicSource(String id) => isRemovedSource(id) ? 'Sumber dihapus' : id.startsWith(webtoonPrefix) ? 'WEBTOON' : id.startsWith(komikindoPrefix) ? 'KomikIndo' : 'Shinigami';
 
 class FavoriteComic {
   const FavoriteComic({
@@ -626,7 +627,7 @@ class ChapterData {
     value['chapter_title'] as String? ?? '',
     releaseDate: value['release_date'] is String ? DateTime.tryParse(value['release_date'] as String) : null,
   );
-  String get label => 'Chapter $number${title.isEmpty ? '' : ' · $title'}';
+  String get label => id.startsWith(webtoonPrefix) ? (title.isEmpty ? 'Episode $number' : title) : 'Chapter $number${title.isEmpty ? '' : ' · $title'}';
 }
 
 class RecommendedComic {
@@ -779,6 +780,9 @@ class ChapterApi {
   }
 
   Future<List<ChapterData>> list(String id) async {
+    if (id.startsWith(webtoonPrefix)) {
+      return (await Webtoon().chapters(id)).map((e) => ChapterData(e.id, e.number, e.title, releaseText: e.date)).toList();
+    }
     if (isRemovedSource(id)) {
       final downloads = (await OfflineManager.instance.all()).where((item) => item.comicId == id).toList()
         ..sort((a, b) => b.number.compareTo(a.number));
@@ -815,6 +819,7 @@ class ChapterApi {
     final local = await OfflineManager.instance.pages(id);
     if (local != null) return local;
     if (isRemovedSource(id)) throw const FormatException('Sumber ini sudah dihapus. Chapter tidak tersedia offline.');
+    if (id.startsWith(webtoonPrefix)) return Webtoon().pages(id);
     if (id.startsWith(komikindoPrefix)) return KomikIndo().pages(id);
     final json = await request('/v1/chapter/detail/$id');
     final data = json['data'] as Map<String, dynamic>;
@@ -859,7 +864,8 @@ class _ChapterListPageState extends State<ChapterListPage> {
     super.initState();
     chapters = api.list(widget.id);
     details =
-        (isRemovedSource(widget.id) ? Future.value(<String, dynamic>{}) : widget.id.startsWith(komikindoPrefix)
+        (isRemovedSource(widget.id) ? Future.value(<String, dynamic>{}) : widget.id.startsWith(webtoonPrefix)
+                ? Webtoon().details(widget.id) : widget.id.startsWith(komikindoPrefix)
                 ? KomikIndo().details(widget.id)
                 : api.request('/v1/manga/detail/${widget.id}'))
             .catchError((_) => <String, dynamic>{});
@@ -875,7 +881,7 @@ class _ChapterListPageState extends State<ChapterListPage> {
   }
 
   Future<List<RecommendedComic>> loadSimilar() async {
-    if (isRemovedSource(widget.id)) return [];
+    if (isRemovedSource(widget.id) || widget.id.startsWith(webtoonPrefix)) return [];
     if (widget.id.startsWith(komikindoPrefix)) {
       return (await KomikIndo().similar(widget.id)).where((item) => item.id != widget.id).take(10)
           .map((item) => RecommendedComic(item.id, item.title, item.cover, '')).toList();
@@ -1228,12 +1234,12 @@ class _ChapterListPageState extends State<ChapterListPage> {
                                   ),
                                   FilledButton.tonalIcon(
                                      onPressed:
-                                         isRemovedSource(widget.id) || items.isEmpty ||
+                                         isRemovedSource(widget.id) || widget.id.startsWith(webtoonPrefix) || items.isEmpty ||
                                             OfflineManager.instance.running
                                         ? null
                                         : () => downloadOptions(items, record),
-                                    icon: const Icon(Icons.download),
-                                    label: const Text('Unduh'),
+                                    icon: Icon(widget.id.startsWith(webtoonPrefix) ? Icons.wifi : Icons.download),
+                                    label: Text(widget.id.startsWith(webtoonPrefix) ? 'Online' : 'Unduh'),
                                   ),
                                 ],
                               ),

@@ -23,6 +23,7 @@ void main() {
         if (indoCalls == 1) throw StateError('sumber sedang gagal');
         return [comic('komikindo:/komik/a/', 'KomikIndo A')];
       },
+      webtoonLoader: (_, _, _) async => [],
     ))));
     await tester.pump(); await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('Shini 1-0'), findsOneWidget);
@@ -40,6 +41,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: ExplorePage(
       shinigamiLoader: (_, _, _) async { shini++; return []; },
       komikindoLoader: (_, _, _) async { indo++; return []; },
+      webtoonLoader: (_, _, _) async => [],
     ))));
     await tester.pump(); await tester.pump(const Duration(milliseconds: 100));
     expect((shini, indo), (1, 1));
@@ -47,5 +49,19 @@ void main() {
     await tester.tap(find.widgetWithText(ChoiceChip, 'KomikIndo'));
     await tester.pump(); await tester.pump(const Duration(milliseconds: 100));
     expect((shini, indo), (1, 2));
+  });
+  testWidgets('memilih WEBTOON hanya meminta sumber WEBTOON', (tester) async {
+    var shini = 0, indo = 0, webtoon = 0;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: ExplorePage(
+      shinigamiLoader: (_, _, _) async { shini++; return []; },
+      komikindoLoader: (_, _, _) async { indo++; return []; },
+      webtoonLoader: (_, _, _) async { webtoon++; return []; },
+    ))));
+    await tester.pump(); await tester.pump(const Duration(milliseconds: 100));
+    expect((shini, indo, webtoon), (1, 1, 1));
+    await tester.ensureVisible(find.widgetWithText(ChoiceChip, 'WEBTOON'));
+    await tester.tap(find.widgetWithText(ChoiceChip, 'WEBTOON'));
+    await tester.pump(); await tester.pump(const Duration(milliseconds: 100));
+    expect((shini, indo, webtoon), (1, 1, 2));
   });
 }
