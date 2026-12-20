@@ -84,6 +84,68 @@ void main() {
       expect(await manager.pages('2'), isNotNull);
     } finally { await temp.delete(recursive: true); }
   });
+  test('antrean gagal dipulihkan setelah manager dibuat ulang', () async {
+    SharedPreferences.setMockInitialValues({});
+    final temp = await Directory.systemTemp.createTemp('komora-queue-test-');
+    try {
+      final image = File('${temp.path}/image')..writeAsBytesSync([1]);
+      OfflineManager manager(bool fail) => OfflineManager.forTesting(root: Directory('${temp.path}/downloads'),
+        pages: (_) async => [Uri.https('example.com', '/page')],
+        image: (_) async { if (fail) throw const HttpException('offline'); return image; },
+        freeBytes: () async => 2 * 1024 * 1024);
+      await manager(true).start([chapter('1'), chapter('2')]);
+      final restored = manager(false);
+      await restored.restoreQueue();
+      expect(restored.remaining.map((item) => item.chapterId), ['1', '2']);
+      await restored.retry();
+      expect(restored.remaining, isEmpty);
+      final next = manager(false);
+      await next.restoreQueue();
+      expect(next.remaining, isEmpty);
+      expect(await next.pages('1'), isNotNull);
+      expect(await next.pages('2'), isNotNull);
+    } finally { await temp.delete(recursive: true); }
+  });
+  test('chapter yang selesai tidak diunduh ulang saat antrean dipulihkan', () async {
+    SharedPreferences.setMockInitialValues({});
+    final temp = await Directory.systemTemp.createTemp('komora-resume-test-');
+    try {
+      final image = File('${temp.path}/image')..writeAsBytesSync([1]);
+      final requested = <String>[];
+      var fail = true;
+      OfflineManager manager() => OfflineManager.forTesting(root: Directory('${temp.path}/downloads'),
+        pages: (id) async { requested.add(id); return [Uri.https('example.com', '/$id')]; },
+        image: (uri) async { if (uri.path == '/2' && fail) throw const HttpException('offline'); return image; },
+        freeBytes: () async => 2 * 1024 * 1024);
+      await manager().start([chapter('1'), chapter('2')]);
+      final restored = manager();
+      await restored.restoreQueue();
+      expect(restored.remaining.map((item) => item.chapterId), ['2']);
+      fail = false;
+      await restored.retry();
+      expect(requested, ['1', '2', '2']);
+      expect(await restored.pages('1'), isNotNull);
+      expect(await restored.pages('2'), isNotNull);
+    } finally { await temp.delete(recursive: true); }
+  });
+  test('worker mengambil antrean yang tersimpan dan menyelesaikannya', () async {
+    SharedPreferences.setMockInitialValues({});
+    final temp = await Directory.systemTemp.createTemp('komora-worker-test-');
+    try {
+      final image = File('${temp.path}/image')..writeAsBytesSync([1]);
+      var offline = true;
+      OfflineManager manager() => OfflineManager.forTesting(root: Directory('${temp.path}/downloads'),
+        pages: (_) async => [Uri.https('example.com', '/page')],
+        image: (_) async { if (offline) throw const HttpException('offline'); return image; },
+        freeBytes: () async => 2 * 1024 * 1024);
+      await manager().start([chapter('1')]);
+      offline = false;
+      final worker = manager();
+      expect(await worker.runBackgroundQueue(), isTrue);
+      expect(await worker.pages('1'), isNotNull);
+      expect(worker.remaining, isEmpty);
+    } finally { await temp.delete(recursive: true); }
+  });
   testWidgets('gambar tersimpan dapat ditampilkan tanpa permintaan jaringan', (tester) async {
     final temp = Directory.systemTemp.createTempSync('komora-offline-image-');
     try {

@@ -134,14 +134,22 @@ class _KomoraSettingsState extends State<KomoraSettings> {
       const SizedBox(height: 24), section(context, [Text('Penyimpanan & riwayat', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
       const SizedBox(height: 12),
       const SizedBox(height: 8), FutureBuilder<int>(future: OfflineManager.instance.size(), builder: (context, data) => Text(data.hasData ? 'Unduhan offline: ${(data.data! / 1000000).toStringAsFixed(1)} MB' : 'Menghitung unduhan...')),
+      ListenableBuilder(listenable: OfflineManager.instance, builder: (context, _) {
+        final manager = OfflineManager.instance;
+        if (manager.remaining.isEmpty) return const SizedBox.shrink();
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(manager.status),
+          if (!manager.running) TextButton(onPressed: manager.retry, child: const Text('Lanjutkan unduhan tertunda')),
+        ]);
+      }),
       TextButton(onPressed: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => Scaffold(appBar: AppBar(title: const Text('Unduhan')), body: const FavoritesPage(initialTab: 2)))), child: const Text('Kelola unduhan')),
       const SizedBox(height: 8), Wrap(spacing: 8, children: [OutlinedButton.icon(onPressed: working ? null : clearCache, icon: const Icon(Icons.delete_outline), label: const Text('Hapus cache')),
         OutlinedButton.icon(onPressed: working ? null : backup, icon: const Icon(Icons.upload_file), label: const Text('Backup riwayat')),
         OutlinedButton.icon(onPressed: working ? null : restore, icon: const Icon(Icons.restore), label: const Text('Restore riwayat'))]),
       ]),
       const SizedBox(height: 24), section(context, [UpdatePanel(service: widget.updates),
-      SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Unduh otomatis pembaruan'), subtitle: const Text('Saat Komora terbuka, unduh versi terbaru. Pemasangan tetap perlu konfirmasi.'), value: auto,
-        onChanged: (v) async { await widget.prefs.setBool('auto_update_download', v); if (mounted) { setState(() {}); if (v) widget.onUpdatePreferenceChanged(); } }),
+      SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Unduh otomatis pembaruan'), subtitle: const Text('Periksa dan unduh pembaruan di latar belakang. Pemasangan tetap perlu konfirmasi.'), value: auto,
+        onChanged: (v) async { await widget.prefs.setBool('auto_update_download', v); if (mounted) { setState(() {}); widget.onUpdatePreferenceChanged(); } }),
       if (auto) SingleChildScrollView(scrollDirection: Axis.horizontal, child: SegmentedButton<bool>(
         segments: const [ButtonSegment(value: true, label: Text('Wi-Fi saja')), ButtonSegment(value: false, label: Text('Wi-Fi & seluler'))],
         selected: {wifiOnly}, onSelectionChanged: (selection) async { await widget.prefs.setBool('auto_update_wifi_only', selection.first); if (mounted) { setState(() {}); widget.onUpdatePreferenceChanged(); } })),

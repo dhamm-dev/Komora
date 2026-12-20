@@ -12,6 +12,7 @@ import 'genres.dart';
 import 'liquid_nav.dart';
 import 'chapter_notifications.dart';
 import 'cache.dart';
+import 'offline.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -51,7 +52,10 @@ class _KomoraState extends State<Komora> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     exploreNavigationRequests.addListener(openExplore);
+    updateNotificationOpens.addListener(openUpdate);
     WidgetsBinding.instance.addObserver(this);
+    unawaited(OfflineManager.instance.restoreQueue());
+    unawaited(syncBackgroundUpdateSettings().catchError((_) {}));
     unawaited(KomoraCache.instance.pruneExpired().catchError((_) {}));
     cacheTimer = Timer.periodic(const Duration(hours: 6), (_) => unawaited(KomoraCache.instance.pruneExpired().catchError((_) {})));
     updateTimer = Timer.periodic(const Duration(minutes: 15), (_) {
@@ -73,7 +77,8 @@ class _KomoraState extends State<Komora> with WidgetsBindingObserver {
     setState(() { if (target != page) pageDirection = target > page ? 1 : -1; page = target; focusExploreSearch = focusSearch; });
   }
   void openExplore() => navigateTo(1);
-  @override void dispose() { exploreNavigationRequests.removeListener(openExplore); updateTimer?.cancel(); cacheTimer?.cancel(); WidgetsBinding.instance.removeObserver(this); appearance.removeListener(refreshAppearance); appearance.dispose(); super.dispose(); }
+  void openUpdate() => navigateTo(3);
+  @override void dispose() { exploreNavigationRequests.removeListener(openExplore); updateNotificationOpens.removeListener(openUpdate); updateTimer?.cancel(); cacheTimer?.cancel(); WidgetsBinding.instance.removeObserver(this); appearance.removeListener(refreshAppearance); appearance.dispose(); super.dispose(); }
   @override void didChangeAppLifecycleState(AppLifecycleState state) { if (state == AppLifecycleState.resumed) checkUpdates(); }
   Future<void> checkUpdates() async {
     if (updates.busy) return;
@@ -83,7 +88,7 @@ class _KomoraState extends State<Komora> with WidgetsBindingObserver {
       try {
         final network = await updates.network();
         final wifiOnly = widget.prefs.getBool('auto_update_wifi_only') ?? true;
-        if (autoDownloadAllowed(enabled: true, wifiOnly: wifiOnly, network: network)) await updates.download();
+        if (autoDownloadAllowed(enabled: true, wifiOnly: wifiOnly, network: network)) await updates.download(wifiOnly: wifiOnly);
       } catch (_) { /* A manual check remains available. */ }
     }
     if (!mounted || updates.available == null) return;
@@ -131,7 +136,7 @@ class _KomoraState extends State<Komora> with WidgetsBindingObserver {
               0 => KomoraDashboard(onSearch: () => navigateTo(1, focusSearch: true), motionEnabled: () => widget.prefs.getBool('motion_enabled') ?? true),
               1 => ExplorePage(autoFocusSearch: focusExploreSearch),
               2 => const FavoritesPage(),
-              _ => KomoraSettings(prefs: widget.prefs, appearance: appearance, mode: mode, onMode: setMode, updates: updates, onUpdatePreferenceChanged: checkUpdates),
+              _ => KomoraSettings(prefs: widget.prefs, appearance: appearance, mode: mode, onMode: setMode, updates: updates, onUpdatePreferenceChanged: () { unawaited(syncBackgroundUpdateSettings().catchError((_) {})); unawaited(checkUpdates()); }),
             }),
           ),
         )),

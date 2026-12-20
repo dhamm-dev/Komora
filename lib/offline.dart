@@ -1,13 +1,21 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:async';
 import 'package:crypto/crypto.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:workmanager/workmanager.dart';
 import 'cache.dart';
 import 'chapters.dart';
+import 'chapter_notifications.dart';
+
+const offlineWorkerTask = 'offline_download_worker';
+const _offlineWorkerName = 'offline_download_queue';
+const _offlineNotification = 7201;
 
 class OfflineChapter {
   const OfflineChapter({required this.comicId, required this.comicTitle, required this.cover, required this.description,
@@ -32,6 +40,8 @@ class OfflineManager extends ChangeNotifier {
       : _testRoot = root, _pagesOverride = pages, _imageOverride = image, _freeOverride = freeBytes;
   static final instance = OfflineManager._();
   static const _key = 'offline_chapters_v1';
+  static const _queueKey = 'offline_pending_v1';
+  static const _statusKey = 'offline_worker_status_v1';
   static const _channel = MethodChannel('dev.dhamm.komora/updates');
   final Directory? _testRoot;
   final Future<List<Uri>> Function(String)? _pagesOverride;
@@ -41,10 +51,119 @@ class OfflineManager extends ChangeNotifier {
   int done = 0, total = 0;
   String status = '';
   List<OfflineChapter> remaining = [];
+  Timer? _poll;
+  bool _inWorker = false;
+
+  Future<void> _writeStatus() async {
+    if (!_inWorker) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_statusKey, jsonEncode({'running': running, 'done': done, 'total': total, 'status': status}));
+  }
+
+  Future<void> _progressNotification({int? page, int? pages}) async {
+    if (!_inWorker || !Platform.isAndroid) return;
+    final text = remaining.isEmpty ? status : '${remaining.first.comicTitle} · $status';
+    final percent = total == 0 ? 0 : (((done + (page != null && pages != null && pages > 0 ? page / pages : 0)) / total) * 100).floor().clamp(0, 100);
+    final notifications = FlutterLocalNotificationsPlugin();
+    try { await notifications.show(_offlineNotification, 'Mengunduh chapter', text,
+      NotificationDetails(android: AndroidNotificationDetails('komora_chapter_downloads', 'Unduhan chapter',
+        channelDescription: 'Progres unduhan chapter', importance: Importance.low, priority: Priority.low,
+        ongoing: true, onlyAlertOnce: true, showProgress: true, maxProgress: 100, progress: percent,
+        icon: 'ic_notification', actions: const [AndroidNotificationAction('cancel_offline', 'Hentikan', showsUserInterface: true, cancelNotification: false)])),
+      payload: 'offline_download'); } catch (_) { /* Downloads remain available without notification permission. */ }
+  }
+
+  Future<void> refreshBackgroundStatus() async {
+    if (_inWorker || !Platform.isAndroid) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    try {
+      final data = jsonDecode(prefs.getString(_statusKey) ?? '{}') as Map<String, dynamic>;
+      running = data['running'] == true;
+      done = data['done'] as int? ?? 0;
+      total = data['total'] as int? ?? 0;
+      status = data['status'] as String? ?? '';
+      remaining = (jsonDecode(prefs.getString(_queueKey) ?? '[]') as List).whereType<Map<String, dynamic>>().map(OfflineChapter.fromJson).toList();
+      if (running && !await Workmanager().isScheduledByUniqueName(_offlineWorkerName)) {
+        running = false;
+        status = 'Unduhan terhenti. Coba lagi untuk melanjutkan.';
+        await prefs.setString(_statusKey, jsonEncode({'running': false, 'done': done, 'total': total, 'status': status}));
+      }
+      notifyListeners();
+      if (!running) { _poll?.cancel(); _poll = null; }
+    } catch (_) { /* Keep the last visible status. */ }
+  }
+
+  Future<void> _enqueue(List<OfflineChapter> selection) async {
+    remaining = List.of(selection); total = remaining.length; done = 0; running = true;
+    status = 'Menunggu unduhan...'; notifyListeners();
+    try {
+      await requestDownloadNotificationPermission();
+      await _saveQueue();
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_statusKey, jsonEncode({'running': true, 'done': 0, 'total': total, 'status': status}));
+      await Workmanager().initialize(chapterNotificationDispatcher);
+      await Workmanager().registerOneOffTask(_offlineWorkerName, offlineWorkerTask,
+        constraints: Constraints(networkType: NetworkType.connected),
+        existingWorkPolicy: ExistingWorkPolicy.keep,
+        foregroundServiceConfig: ForegroundServiceConfig(notificationTitle: 'Mengunduh chapter',
+          notificationText: 'Menyiapkan unduhan...', notificationChannelId: 'komora_chapter_downloads',
+          notificationChannelName: 'Unduhan chapter', notificationId: _offlineNotification,
+          foregroundServiceType: ForegroundServiceType.dataSync));
+      _poll?.cancel();
+      _poll = Timer.periodic(const Duration(seconds: 1), (_) => unawaited(refreshBackgroundStatus()));
+    } catch (_) {
+      running = false; status = 'Gagal menjadwalkan unduhan. Coba lagi.'; notifyListeners();
+    }
+  }
+
+  Future<bool> runBackgroundQueue() async {
+    _inWorker = true;
+    await restoreQueue();
+    if (remaining.isEmpty) return true;
+    await start(List.of(remaining));
+    final success = remaining.isEmpty || _cancelled;
+    final notifications = FlutterLocalNotificationsPlugin();
+    try { await notifications.show(7202, success ? 'Unduhan chapter selesai' : 'Unduhan chapter terhenti', status,
+      const NotificationDetails(android: AndroidNotificationDetails('komora_download_results', 'Hasil unduhan',
+        importance: Importance.defaultImportance, icon: 'ic_notification'))); } catch (_) { /* Notification permission is optional. */ }
+    return success;
+  }
+
+  Future<void> _saveQueue() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!await prefs.setString(_queueKey, jsonEncode(remaining.map((e) => e.toJson()).toList()))) {
+      throw const FileSystemException('Gagal menyimpan antrean unduhan');
+    }
+  }
+
+  /// Restores unfinished work without automatically starting a network transfer.
+  Future<void> restoreQueue() async {
+    if (running) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    try {
+      final saved = jsonDecode(prefs.getString(_queueKey) ?? '[]') as List;
+      remaining = saved.whereType<Map<String, dynamic>>().map(OfflineChapter.fromJson).toList();
+      total = remaining.length;
+      done = 0;
+      if (remaining.isNotEmpty) status = 'Unduhan tertunda. Tekan Coba lagi untuk melanjutkan.';
+      notifyListeners();
+      if (Platform.isAndroid && !_inWorker && _testRoot == null && await Workmanager().isScheduledByUniqueName(_offlineWorkerName)) {
+        await refreshBackgroundStatus();
+        _poll?.cancel();
+        _poll = Timer.periodic(const Duration(seconds: 1), (_) => unawaited(refreshBackgroundStatus()));
+      }
+    } catch (_) {
+      status = 'Antrean unduhan tidak dapat dibaca.';
+      notifyListeners();
+    }
+  }
 
   Future<Directory> _root() async => _testRoot != null ? _testRoot.create(recursive: true) : Directory('${(await getApplicationDocumentsDirectory()).path}/komora-downloads').create(recursive: true);
   Future<List<OfflineChapter>> all() async {
     final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
     try { return (jsonDecode(prefs.getString(_key) ?? '[]') as List).whereType<Map<String, dynamic>>().map(OfflineChapter.fromJson).toList(); }
     catch (_) { return []; }
   }
@@ -71,16 +190,31 @@ class OfflineManager extends ChangeNotifier {
     if (await dir.exists()) await dir.delete(recursive: true);
     notifyListeners();
   }
-  void cancel() { _cancelled = true; status = 'Menghentikan unduhan...'; notifyListeners(); }
+  void cancel() {
+    _cancelled = true; status = 'Menghentikan unduhan...'; notifyListeners();
+    if (Platform.isAndroid && !_inWorker && _testRoot == null) {
+      unawaited(() async {
+        await Workmanager().cancelByUniqueName(_offlineWorkerName);
+        running = false; status = 'Unduhan dihentikan. Chapter yang selesai tetap tersimpan.';
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_statusKey, jsonEncode({'running': false, 'done': done, 'total': total, 'status': status}));
+        _poll?.cancel(); _poll = null; notifyListeners();
+      }());
+    }
+  }
   Future<void> retry() => start(List.of(remaining));
   Future<void> start(List<OfflineChapter> selection) async {
     if (running || selection.isEmpty) return;
+    if (Platform.isAndroid && !_inWorker && _testRoot == null) { await _enqueue(selection); return; }
     remaining = List.of(selection); total = remaining.length; done = 0; _cancelled = false; running = true; status = 'Menyiapkan unduhan...'; notifyListeners();
     try {
+      await _saveQueue();
+      await _writeStatus();
+      await _progressNotification();
       while (remaining.isNotEmpty && !_cancelled) {
         final item = remaining.first;
         if (await pages(item.chapterId) == null) await _download(item);
-        remaining.removeAt(0); done++; notifyListeners();
+        remaining.removeAt(0); done++; await _saveQueue(); await _writeStatus(); await _progressNotification(); notifyListeners();
       }
       status = _cancelled ? 'Unduhan dihentikan. Chapter yang selesai tetap tersimpan.' : 'Unduhan selesai.';
     } on _Cancelled { status = 'Unduhan dihentikan. Chapter yang selesai tetap tersimpan.'; }
@@ -88,7 +222,7 @@ class OfflineManager extends ChangeNotifier {
     on FileSystemException catch (e) {
       status = e.osError?.errorCode == 28 ? 'Ruang penyimpanan tidak cukup. Kosongkan ruang lalu coba lagi.' : 'Gagal menyimpan chapter. Coba lagi.';
     } catch (_) { status = 'Unduhan gagal. Periksa koneksi lalu coba lagi.'; }
-    finally { running = false; notifyListeners(); }
+    finally { running = false; await _writeStatus(); notifyListeners(); }
   }
   Future<void> _download(OfflineChapter item) async {
     final urls = await (_pagesOverride?.call(item.chapterId) ?? ChapterApi().pages(item.chapterId));
@@ -102,6 +236,8 @@ class OfflineManager extends ChangeNotifier {
       for (var i = 0; i < urls.length; i++) {
         if (_cancelled) throw const _Cancelled();
         status = '${item.chapterLabel} · halaman ${i + 1}/${urls.length}'; notifyListeners();
+        await _writeStatus();
+        await _progressNotification(page: i, pages: urls.length);
         final uri = urls[i];
         final cached = await (_imageOverride?.call(uri) ?? KomoraCache.instance.get(uri, headers: comicImageHeaders(uri)));
         final length = await cached.length();

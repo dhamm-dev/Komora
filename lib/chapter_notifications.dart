@@ -11,12 +11,23 @@ import 'package:workmanager/workmanager.dart';
 import 'chapters.dart';
 import 'notification_history.dart';
 import 'new_chapters.dart';
+import 'offline.dart';
+import 'updater.dart';
 
 const chapterNotificationsEnabled = 'chapter_notifications_enabled';
 const _taskName = 'favorite_chapter_check';
 const _workName = 'favorite_chapter_periodic';
 final notificationNavigatorKey = GlobalKey<NavigatorState>();
+final updateNotificationOpens = ValueNotifier<int>(0);
 final _notifications = FlutterLocalNotificationsPlugin();
+
+Future<void> requestDownloadNotificationPermission() async {
+  if (!Platform.isAndroid) return;
+  try {
+    final android = _notifications.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    await android?.requestNotificationsPermission();
+  } catch (_) { /* Downloads can still run without notification permission. */ }
+}
 
 String chapterBaselineKey(String comicId) =>
     'chapter_baseline_${sha256.convert(utf8.encode(comicId))}';
@@ -24,10 +35,15 @@ String chapterBaselineKey(String comicId) =>
 @pragma('vm:entry-point')
 void chapterNotificationDispatcher() {
   Workmanager().executeTask((task, input) async {
-    if (task != _taskName) return true;
     try {
       await _initializeNotifications();
-      await checkFavoriteChapters();
+      if (task == _taskName) {
+        await checkFavoriteChapters();
+      } else if (task == offlineWorkerTask) {
+        return await OfflineManager.instance.runBackgroundQueue();
+      } else if (task == updateCheckTask || task == updateDownloadTask) {
+        return await runBackgroundUpdate(checkOnly: task == updateCheckTask);
+      }
       return true;
     } catch (_) {
       return false;
@@ -38,12 +54,16 @@ void chapterNotificationDispatcher() {
 Future<void> _initializeNotifications({void Function(String?)? onTap}) async {
   await _notifications.initialize(
     const InitializationSettings(android: AndroidInitializationSettings('ic_notification')),
-    onDidReceiveNotificationResponse: (response) => onTap?.call(response.payload),
+    onDidReceiveNotificationResponse: (response) {
+      if (response.actionId == 'cancel_offline') { OfflineManager.instance.cancel(); return; }
+      onTap?.call(response.payload);
+    },
   );
 }
 
 void _openComic(String? payload) {
   if (payload == null) return;
+  if (payload == 'komora_update') { updateNotificationOpens.value++; return; }
   try {
     final data = jsonDecode(payload) as Map<String, dynamic>;
     final comic = FavoriteComic.fromJson(data);
@@ -62,7 +82,12 @@ Future<void> initializeChapterNotifications() async {
   await Workmanager().initialize(chapterNotificationDispatcher);
   final launch = await _notifications.getNotificationAppLaunchDetails();
   if (launch?.didNotificationLaunchApp == true) {
-    final payload = launch?.notificationResponse?.payload;
+    final response = launch?.notificationResponse;
+    if (response?.actionId == 'cancel_offline') {
+      OfflineManager.instance.cancel();
+      return;
+    }
+    final payload = response?.payload;
     if (notificationNavigatorKey.currentState != null) {
       _openComic(payload);
     } else {
