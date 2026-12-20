@@ -781,7 +781,18 @@ class ChapterApi {
 
   Future<List<ChapterData>> list(String id) async {
     if (id.startsWith(webtoonPrefix)) {
-      return (await Webtoon().chapters(id)).map((e) => ChapterData(e.id, e.number, e.title, releaseText: e.date)).toList();
+      try {
+        final online = (await Webtoon().chapters(id)).map((e) => ChapterData(e.id, e.number, e.title, releaseText: e.date)).toList();
+        if (online.isNotEmpty) return online;
+      } catch (_) {
+        final local = (await OfflineManager.instance.all()).where((item) => item.comicId == id).toList()
+          ..sort((a, b) => b.number.compareTo(a.number));
+        if (local.isEmpty) rethrow;
+        return local.map((item) => ChapterData(item.chapterId, item.number, item.chapterLabel)).toList();
+      }
+      final local = (await OfflineManager.instance.all()).where((item) => item.comicId == id).toList()
+        ..sort((a, b) => b.number.compareTo(a.number));
+      return local.map((item) => ChapterData(item.chapterId, item.number, item.chapterLabel)).toList();
     }
     if (isRemovedSource(id)) {
       final downloads = (await OfflineManager.instance.all()).where((item) => item.comicId == id).toList()
@@ -846,8 +857,14 @@ class ChapterListPage extends StatefulWidget {
     required this.title,
     required this.cover,
     required this.description,
+    this.chapterLoader,
+    this.detailsLoader,
   });
   final String id, title, cover, description;
+  @visibleForTesting
+  final Future<List<ChapterData>> Function(String id)? chapterLoader;
+  @visibleForTesting
+  final Future<Map<String, dynamic>> Function(String id)? detailsLoader;
   @override
   State<ChapterListPage> createState() => _ChapterListPageState();
 }
@@ -857,17 +874,20 @@ class _ChapterListPageState extends State<ChapterListPage> {
   late Future<List<ChapterData>> chapters;
   late Future<Map<String, dynamic>> details;
   late Future<List<RecommendedComic>> similar;
+  late Future<List<ReadingRecord>> readingRecords;
   bool favorite = false;
   bool favoriteBusy = true;
   @override
   void initState() {
     super.initState();
-    chapters = api.list(widget.id);
+    chapters = loadChapters();
+    readingRecords = ReadingStore.all();
+    readingChanges.addListener(refreshReading);
     details =
-        (isRemovedSource(widget.id) ? Future.value(<String, dynamic>{}) : widget.id.startsWith(webtoonPrefix)
+        (widget.detailsLoader?.call(widget.id) ?? (isRemovedSource(widget.id) ? Future.value(<String, dynamic>{}) : widget.id.startsWith(webtoonPrefix)
                 ? Webtoon().details(widget.id) : widget.id.startsWith(komikindoPrefix)
                 ? KomikIndo().details(widget.id)
-                : api.request('/v1/manga/detail/${widget.id}'))
+                : api.request('/v1/manga/detail/${widget.id}')))
             .catchError((_) => <String, dynamic>{});
     similar = loadSimilar();
     FavoriteStore.all().then((items) {
@@ -879,6 +899,10 @@ class _ChapterListPageState extends State<ChapterListPage> {
       }
     });
   }
+
+  Future<List<ChapterData>> loadChapters() => widget.chapterLoader?.call(widget.id) ?? api.list(widget.id);
+  void refreshReading() { if (mounted) setState(() { readingRecords = ReadingStore.all(); }); }
+  @override void dispose() { readingChanges.removeListener(refreshReading); super.dispose(); }
 
   Future<List<RecommendedComic>> loadSimilar() async {
     if (isRemovedSource(widget.id) || widget.id.startsWith(webtoonPrefix)) return [];
@@ -1140,7 +1164,7 @@ class _ChapterListPageState extends State<ChapterListPage> {
                 const Text('Daftar chapter tidak dapat dimuat.'),
                 TextButton(
                   onPressed: () =>
-                      setState(() => chapters = api.list(widget.id)),
+                      setState(() { chapters = loadChapters(); }),
                   child: const Text('Coba lagi'),
                 ),
               ],
@@ -1148,10 +1172,8 @@ class _ChapterListPageState extends State<ChapterListPage> {
           );
         }
         final items = snapshot.data ?? [];
-        return ValueListenableBuilder<int>(
-          valueListenable: readingChanges,
-          builder: (context, _, _) => FutureBuilder<List<ReadingRecord>>(
-            future: ReadingStore.all(),
+        return FutureBuilder<List<ReadingRecord>>(
+            future: readingRecords,
             builder: (context, reading) {
               final records = (reading.data ?? []).where(
                 (r) => r.id == widget.id,
@@ -1175,9 +1197,12 @@ class _ChapterListPageState extends State<ChapterListPage> {
               return Column(
                 children: [
                   Expanded(
-                    child: ListView(
-                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
-                      children: [
+                    child: CustomScrollView(
+                      key: const ValueKey('chapter-detail-scroll'),
+                      slivers: [
+                        SliverPadding(padding: const EdgeInsets.fromLTRB(20, 12, 20, 0), sliver: SliverToBoxAdapter(child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
                         CoverHero(
                           cover: isRemovedSource(widget.id) ? '' : widget.cover,
                           child: Column(
@@ -1234,12 +1259,12 @@ class _ChapterListPageState extends State<ChapterListPage> {
                                   ),
                                   FilledButton.tonalIcon(
                                      onPressed:
-                                         isRemovedSource(widget.id) || widget.id.startsWith(webtoonPrefix) || items.isEmpty ||
+                                         isRemovedSource(widget.id) || items.isEmpty ||
                                             OfflineManager.instance.running
                                         ? null
                                         : () => downloadOptions(items, record),
-                                    icon: Icon(widget.id.startsWith(webtoonPrefix) ? Icons.wifi : Icons.download),
-                                    label: Text(widget.id.startsWith(webtoonPrefix) ? 'Online' : 'Unduh'),
+                                    icon: const Icon(Icons.download),
+                                    label: const Text('Unduh'),
                                   ),
                                 ],
                               ),
@@ -1365,14 +1390,20 @@ class _ChapterListPageState extends State<ChapterListPage> {
                         ),
                         const SizedBox(height: 8),
                         if (items.isEmpty) const Text('Belum ada chapter.'),
-                        for (final chapter in items)
-                          ChapterTile(
-                            chapter: chapter,
-                            finished:
-                                record?.finished.contains(chapter.id) == true,
-                            progress: record?.chapterProgress[chapter.id] ?? (record?.chapterId == chapter.id ? 0 : null),
-                            onTap: () => open(chapter),
-                          ),
+                          ],
+                        ))),
+                        SliverPadding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 24), sliver: SliverList(
+                          delegate: SliverChildBuilderDelegate((context, index) {
+                            final chapter = items[index];
+                            return ChapterTile(
+                              key: ValueKey(chapter.id),
+                              chapter: chapter,
+                              finished: record?.finished.contains(chapter.id) == true,
+                              progress: record?.chapterProgress[chapter.id] ?? (record?.chapterId == chapter.id ? 0 : null),
+                              onTap: () => open(chapter),
+                            );
+                          }, childCount: items.length),
+                        )),
                       ],
                     ),
                   ),
@@ -1398,7 +1429,6 @@ class _ChapterListPageState extends State<ChapterListPage> {
                 ],
               );
             },
-          ),
         );
       },
     ),

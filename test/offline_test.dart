@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:komora/offline.dart';
 import 'package:komora/cache.dart';
+import 'package:komora/chapters.dart';
+import 'package:komora/webtoon.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 OfflineChapter chapter(String id) => OfflineChapter(comicId: 'comic', comicTitle: 'Contoh', cover: '', description: '',
@@ -144,6 +146,43 @@ void main() {
       expect(await worker.runBackgroundQueue(), isTrue);
       expect(await worker.pages('1'), isNotNull);
       expect(worker.remaining, isEmpty);
+    } finally { await temp.delete(recursive: true); }
+  });
+  test('episode WEBTOON tersimpan berurutan dan dapat dibuka tanpa jaringan', () async {
+    SharedPreferences.setMockInitialValues({});
+    final temp = await Directory.systemTemp.createTemp('komora-webtoon-offline-');
+    try {
+      const comicId = 'webtoon:https://www.webtoons.com/id/fantasy/example/list?title_no=123';
+      const chapterId = 'webtoon:https://www.webtoons.com/id/fantasy/example/ep/viewer?title_no=123&episode_no=1';
+      var connected = true;
+      var imageRequests = 0;
+      final source = Webtoon(fetch: (_) async {
+        if (!connected) throw const SocketException('offline');
+        return '''<div id="_imageList">
+          <img class="_images" data-url="https://webtoon-phinf.pstatic.net/one.jpg">
+          <img class="_images" data-url="https://webtoon-phinf.pstatic.net/two.jpg"></div>''';
+      });
+      final manager = OfflineManager.forTesting(root: Directory('${temp.path}/downloads'),
+        pages: source.pages,
+        image: (uri) async {
+          if (!connected) throw const SocketException('offline');
+          expect(comicImageHeaders(uri)['Referer'], 'https://www.webtoons.com/');
+          imageRequests++;
+          return File('${temp.path}/${uri.pathSegments.last}')..writeAsBytesSync([imageRequests]);
+        },
+        freeBytes: () async => 2 * 1024 * 1024);
+      const chapter = OfflineChapter(comicId: comicId, comicTitle: 'WEBTOON', cover: '', description: '',
+        chapterId: chapterId, chapterLabel: 'Prolog', number: 1);
+      await manager.start([chapter]);
+      expect(manager.status, 'Unduhan selesai.');
+      connected = false;
+      final saved = await ChapterApi().pages(chapterId);
+      expect(saved, hasLength(2));
+      expect(await File.fromUri(saved[0]).readAsBytes(), [1]);
+      expect(await File.fromUri(saved[1]).readAsBytes(), [2]);
+      expect(imageRequests, 2);
+      final offlineChapters = await ChapterApi().list(comicId);
+      expect(offlineChapters.single.label, 'Prolog');
     } finally { await temp.delete(recursive: true); }
   });
   testWidgets('gambar tersimpan dapat ditampilkan tanpa permintaan jaringan', (tester) async {
