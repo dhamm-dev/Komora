@@ -8,6 +8,8 @@ import 'package:komora/offline.dart';
 import 'package:komora/cache.dart';
 import 'package:komora/chapters.dart';
 import 'package:komora/webtoon.dart';
+import 'package:komora/chapter_cache.dart';
+import 'dart:typed_data';
 import 'package:shared_preferences/shared_preferences.dart';
 
 OfflineChapter chapter(String id) => OfflineChapter(comicId: 'comic', comicTitle: 'Contoh', cover: '', description: '',
@@ -183,6 +185,39 @@ void main() {
       expect(imageRequests, 2);
       final offlineChapters = await ChapterApi().list(comicId);
       expect(offlineChapters.single.label, 'Prolog');
+    } finally { await temp.delete(recursive: true); }
+  });
+  test('pembersihan reader tidak mengganggu unduhan yang sedang berjalan', () async {
+    SharedPreferences.setMockInitialValues({});
+    final temp = await Directory.systemTemp.createTemp('komora-separated-cache-');
+    try {
+      final uri = Uri.https('cdn.shinigami.gg', '/shared');
+      final readerCache = KomoraCache.forTesting(Directory('${temp.path}/reader'), limit: 100,
+        download: (_) async => Uint8List.fromList([1]));
+      final readerFile = await readerCache.get(uri);
+      final started = Completer<void>();
+      final gate = Completer<Uint8List>();
+      final downloadCache = KomoraCache.forTesting(Directory('${temp.path}/temporary-download'), limit: 100,
+        download: (_) { started.complete(); return gate.future; });
+      final manager = OfflineManager.forTesting(root: Directory('${temp.path}/downloads'),
+        pages: (_) async => [uri], downloadCache: downloadCache, freeBytes: () async => 2 * 1024 * 1024);
+      final job = manager.start([chapter('1')]);
+      await started.future;
+      final session = ChapterCacheSession(cache: readerCache, idleDelay: const Duration(days: 1), betweenPages: Duration.zero);
+      final owner = Object();
+      session.attach(owner, 'old', [uri]);
+      session.markFinished('old');
+      session.visit('next', []);
+      session.visit('current', []);
+      await session.flushForTesting();
+      expect(await readerFile.exists(), isFalse);
+      gate.complete(Uint8List.fromList([7, 8, 9]));
+      await job;
+      final pages = await manager.pages('1');
+      expect(pages, hasLength(1));
+      expect(await File.fromUri(pages!.single).readAsBytes(), [7, 8, 9]);
+      session.close();
+      await session.flushForTesting();
     } finally { await temp.delete(recursive: true); }
   });
   testWidgets('gambar tersimpan dapat ditampilkan tanpa permintaan jaringan', (tester) async {

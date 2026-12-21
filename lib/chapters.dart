@@ -11,6 +11,7 @@ import 'reader.dart';
 import 'komikindo.dart';
 import 'webtoon.dart';
 import 'cache.dart';
+import 'chapter_cache.dart';
 import 'genres.dart';
 import 'offline.dart';
 import 'chapter_notifications.dart';
@@ -1510,6 +1511,7 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
   int readerGeneration = 0;
   bool chapterListFailed = false;
   Timer? progressSaveTimer;
+  final chapterCache = ChapterCacheSession();
   void openComicDetails() {
     if (widget.openedFromDetails) {
       Navigator.of(context).pop();
@@ -1559,11 +1561,11 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
     });
   }
 
-  void save({bool finish = false}) {
+  Future<void> save({bool finish = false}) {
     final r = record;
     if (finish) r.finished.add(r.chapterId);
     final done = {...r.finished};
-    ReadingStore.save(
+    return ReadingStore.save(
       ReadingRecord(
         id: r.id,
         title: r.title,
@@ -1579,6 +1581,7 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
 
   @override void dispose() {
     if (progressSaveTimer?.isActive == true) { progressSaveTimer?.cancel(); save(); }
+    chapterCache.close();
     super.dispose();
   }
 
@@ -1616,6 +1619,7 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
         chapterId: record.chapterId,
         pages: snapshot.data ?? [],
         initialPage: page,
+        cacheSession: chapterCache,
         onOpenComic: openComicDetails,
         onChapterPosition: (chapter, value) {
           if (record.chapterId != chapter.id) unawaited(NewChapterStore.markOpened(record.id, chapter.id));
@@ -1636,7 +1640,7 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
         onChapterFinished: (chapter) {
           record.finished.add(chapter.id);
           record.chapterProgress[chapter.id] = 100;
-          save();
+          unawaited(save().then((_) => chapterCache.markFinished(chapter.id)).catchError((_) {}));
         },
         onChapterProgress: (chapter, percent) {
           if (record.finished.contains(chapter.id) || record.chapterId != chapter.id || record.chapterProgress[chapter.id] == percent) return;

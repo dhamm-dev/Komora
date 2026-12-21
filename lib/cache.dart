@@ -10,18 +10,21 @@ import 'package:path_provider/path_provider.dart';
 import 'mora_loading.dart';
 
 class KomoraCache {
-  KomoraCache._() : _testDirectory = null, _downloadOverride = null, _limit = maxBytes;
+  KomoraCache._(this._folder) : _testDirectory = null, _downloadOverride = null, _limit = maxBytes;
   @visibleForTesting
   KomoraCache.forTesting(Directory directory, {required int limit, required Future<Uint8List> Function(Uri) download})
-      : _testDirectory = directory, _downloadOverride = download, _limit = limit; // ignore: prefer_initializing_formals
-  static final instance = KomoraCache._();
+      : _folder = 'komora-cache', _testDirectory = directory, _downloadOverride = download, _limit = limit; // ignore: prefer_initializing_formals
+  static final instance = KomoraCache._('komora-cache');
+  static final downloadCache = KomoraCache._('komora-download-cache');
   static const maxBytes = 300 * 1000 * 1000;
   static const maxItemBytes = 35 * 1024 * 1024;
   final Directory? _testDirectory;
   final Future<Uint8List> Function(Uri)? _downloadOverride;
   final int _limit;
+  final String _folder;
   Future<void> _writeLock = Future.value();
   final Map<String, Future<File>> _pending = {};
+  final Map<Object, Set<Uri>> _readerProtection = {};
   final Queue<Completer<void>> _waiting = Queue();
   int _active = 0;
   Future<void> _acquire() async {
@@ -33,7 +36,7 @@ class KomoraCache {
   Future<Directory> _directory() async {
     if (_testDirectory != null) return _testDirectory.create(recursive: true);
     final base = await getTemporaryDirectory();
-    return Directory('${base.path}/komora-cache').create(recursive: true);
+    return Directory('${base.path}/$_folder').create(recursive: true);
   }
   Future<T> _locked<T>(Future<T> Function() action) {
     final result = _writeLock.then((_) => action());
@@ -76,6 +79,31 @@ class KomoraCache {
     await _deleteEntry(file);
     PaintingBinding.instance.imageCache.clear();
   });
+  void protectReaderImages(Object owner, Iterable<Uri> uris) {
+    _readerProtection[owner] = uris.where((uri) => uri.scheme == 'https').toSet();
+  }
+  void releaseReaderImages(Object owner) { _readerProtection.remove(owner); }
+  bool _isProtected(Uri uri) => _readerProtection.values.any((uris) => uris.contains(uri));
+  /// Removes one cached image without clearing the global image cache.
+  /// Returns false when a fetch is still active or the caller no longer permits removal.
+  Future<bool> removeImageIfIdle(Uri uri, {bool Function()? stillAllowed, bool evictMemory = true}) async {
+    if (uri.scheme != 'https') return true;
+    final headers = comicImageHeaders(uri);
+    final key = sha256.convert(utf8.encode('${uri.toString()}|${headers.entries.map((e) => '${e.key}:${e.value}').join('|')}')).toString();
+    return _locked(() async {
+      bool allowed() => !_pending.containsKey(key) && !_isProtected(uri) && (stillAllowed == null || stillAllowed());
+      if (!allowed()) return false;
+      final file = File('${(await _directory()).path}/$key.cache');
+      if (await file.exists()) {
+        if (!allowed()) return false;
+        await file.delete();
+      }
+      final expiry = _expiry(file);
+      if (await expiry.exists()) await expiry.delete();
+      if (evictMemory) await FileImage(file).evict();
+      return true;
+    });
+  }
   Future<File> get(Uri uri, {Duration ttl = const Duration(days: 7), Map<String, String> headers = const {}}) {
     final key = sha256.convert(utf8.encode('${uri.toString()}|${headers.entries.map((e) => '${e.key}:${e.value}').join('|')}')).toString();
     return _pending.putIfAbsent(key, () {

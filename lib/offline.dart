@@ -33,11 +33,13 @@ class OfflineChapter {
 class NoStorageSpace implements Exception {}
 
 class OfflineManager extends ChangeNotifier {
-  OfflineManager._() : _testRoot = null, _pagesOverride = null, _imageOverride = null, _freeOverride = null;
+  OfflineManager._() : _testRoot = null, _pagesOverride = null, _imageOverride = null, _freeOverride = null,
+    _downloadCache = KomoraCache.downloadCache;
   @visibleForTesting
   OfflineManager.forTesting({required Directory root, required Future<List<Uri>> Function(String) pages,
-      required Future<File> Function(Uri) image, required Future<int?> Function() freeBytes})
-      : _testRoot = root, _pagesOverride = pages, _imageOverride = image, _freeOverride = freeBytes;
+      Future<File> Function(Uri)? image, required Future<int?> Function() freeBytes, KomoraCache? downloadCache})
+      : _testRoot = root, _pagesOverride = pages, _imageOverride = image, _freeOverride = freeBytes,
+        _downloadCache = downloadCache ?? KomoraCache.downloadCache;
   static final instance = OfflineManager._();
   static const _key = 'offline_chapters_v1';
   static const _queueKey = 'offline_pending_v1';
@@ -47,6 +49,7 @@ class OfflineManager extends ChangeNotifier {
   final Future<List<Uri>> Function(String)? _pagesOverride;
   final Future<File> Function(Uri)? _imageOverride;
   final Future<int?> Function()? _freeOverride;
+  final KomoraCache _downloadCache;
   bool running = false, _cancelled = false;
   int done = 0, total = 0;
   String status = '';
@@ -239,12 +242,19 @@ class OfflineManager extends ChangeNotifier {
         await _writeStatus();
         await _progressNotification(page: i, pages: urls.length);
         final uri = urls[i];
-        final cached = await (_imageOverride?.call(uri) ?? KomoraCache.instance.get(uri, headers: comicImageHeaders(uri)));
-        final length = await cached.length();
-        int? available;
-        try { available = _freeOverride != null ? await _freeOverride() : await _channel.invokeMethod<int>('freeBytes'); } catch (_) { /* File writes still report storage errors. */ }
-        if (available != null && available < length + 1024 * 1024) throw NoStorageSpace();
-        await cached.copy('${temp.path}/$i.page');
+        final cached = await (_imageOverride?.call(uri) ?? _downloadCache.get(uri, headers: comicImageHeaders(uri)));
+        try {
+          final length = await cached.length();
+          int? available;
+          try { available = _freeOverride != null ? await _freeOverride() : await _channel.invokeMethod<int>('freeBytes'); } catch (_) { /* File writes still report storage errors. */ }
+          if (available != null && available < length + 1024 * 1024) throw NoStorageSpace();
+          await cached.copy('${temp.path}/$i.page');
+        } finally {
+          if (_imageOverride == null) {
+            try { await _downloadCache.removeImageIfIdle(uri, evictMemory: false); }
+            catch (_) { /* Temporary cache cleanup must not fail a completed copy. */ }
+          }
+        }
       }
       if (_cancelled) throw const _Cancelled();
       if (await destination.exists()) await destination.delete(recursive: true);

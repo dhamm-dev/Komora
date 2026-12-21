@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'cache.dart';
+import 'chapter_cache.dart';
 import 'mora_loading.dart';
 
 enum ReadingDirection { vertical, leftToRight, rightToLeft }
@@ -19,7 +20,7 @@ class ComicReader extends StatefulWidget {
   const ComicReader({super.key, required this.title, required this.pages,
     this.chapterId = '', this.initialPage = 0, this.onPageChanged, this.onFinish,
     this.onPreviousChapter, this.onNextChapter, this.loadNextChapter, this.onOpenComic,
-    this.onChapterPosition, this.onChapterFinished, this.onChapterProgress, this.pageBuilder});
+    this.onChapterPosition, this.onChapterFinished, this.onChapterProgress, this.pageBuilder, this.cacheSession});
   final String title, chapterId;
   final List<Uri> pages;
   final int initialPage;
@@ -29,6 +30,7 @@ class ComicReader extends StatefulWidget {
   final void Function(ReaderChapter chapter, int page)? onChapterPosition;
   final void Function(ReaderChapter chapter)? onChapterFinished;
   final void Function(ReaderChapter chapter, int percent)? onChapterProgress;
+  final ChapterCacheSession? cacheSession;
   @visibleForTesting
   final Widget Function(Uri uri, VoidCallback onLoaded)? pageBuilder;
   @override State<ComicReader> createState() => _ComicReaderState();
@@ -56,6 +58,7 @@ class _ComicReaderState extends State<ComicReader> {
   Timer? lockNoticeTimer;
   String? notice;
   Timer? noticeTimer;
+  final Object _cacheOwner = Object();
 
   String pageKey(int chapter, int page) => '${chapters[chapter].id}:$page';
   @override void initState() {
@@ -65,11 +68,14 @@ class _ComicReaderState extends State<ComicReader> {
     for (var i = (current - 2).clamp(0, widget.pages.length); i < widget.pages.length && i <= current + 2; i++) {
       activePages.add(pageKey(0, i));
     }
+    widget.cacheSession?.attach(_cacheOwner, widget.chapterId, widget.pages);
+    widget.cacheSession?.setActive(_cacheOwner, [for (var i = 0; i < widget.pages.length; i++) if (activePages.contains(pageKey(0, i))) widget.pages[i]]);
     restoring = current > 0;
     pageController = PageController(initialPage: current);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
   }
   @override void dispose() {
+    widget.cacheSession?.detach(_cacheOwner);
     noticeTimer?.cancel();
     lockNoticeTimer?.cancel();
     windowTimer?.cancel();
@@ -122,11 +128,15 @@ class _ComicReaderState extends State<ComicReader> {
       final top = viewport.localToGlobal(Offset.zero).dy;
       final bottom = top + viewport.size.height;
       final keys = <String>[];
+      final pageUris = <Uri>[];
+      final chapterIndices = <int>[];
       var first = -1, last = -1;
       for (var c = 0; c < chapters.length; c++) {
         for (var p = 0; p < chapters[c].pages.length; p++) {
           final key = pageKey(c, p);
           keys.add(key);
+          pageUris.add(chapters[c].pages[p]);
+          chapterIndices.add(c);
           final box = pageKeys[key]?.currentContext?.findRenderObject();
           if (box is! RenderBox || !box.attached || !box.hasSize) continue;
           if (readyPages.contains(key) && box.size.height > 0) pageHeights[key] = box.size.height;
@@ -138,9 +148,18 @@ class _ComicReaderState extends State<ComicReader> {
         }
       }
       if (first < 0) return;
-      final next = keys.sublist((first - 2).clamp(0, keys.length), (last + 3).clamp(0, keys.length)).toSet();
+      final start = (first - 2).clamp(0, keys.length);
+      final end = (last + 3).clamp(0, keys.length);
+      final next = <String>{
+        for (var i = start; i < end; i++)
+          if (chapterIndices[i] >= currentChapter - 1 || (i >= first && i <= last)) keys[i],
+      };
       if (restoring) next.add(pageKey(currentChapter, current));
       if (setEquals(next, activePages)) return;
+      widget.cacheSession?.setActive(_cacheOwner, [
+        for (var i = start; i < end; i++) if (next.contains(keys[i])) pageUris[i],
+        if (restoring) chapters[currentChapter].pages[current],
+      ]);
       readyPages.removeWhere((key) => !next.contains(key));
       setState(() { activePages..clear()..addAll(next); });
     });
@@ -172,6 +191,9 @@ class _ComicReaderState extends State<ComicReader> {
       if (foundChapter > oldChapter) { for (var c = oldChapter; c < foundChapter; c++) { markFinished(chapters[c]); } }
       setState(() { currentChapter = foundChapter!; current = foundPage!; });
       final segment = chapters[foundChapter];
+      widget.cacheSession?.visit(segment.id, segment.pages,
+        previousChapterId: foundChapter > 0 ? chapters[foundChapter - 1].id : null);
+      schedulePageWindow();
       widget.onChapterPosition?.call(segment, foundPage);
       if (segment.id == widget.chapterId) widget.onPageChanged?.call(foundPage);
       if (oldChapter != foundChapter || (foundPage == segment.pages.length - 1 && oldPage != foundPage)) showChapter(segment);
@@ -194,7 +216,7 @@ class _ComicReaderState extends State<ComicReader> {
       setState(() {
         if (next == null) { noNext = true; }
         else if (next.pages.isEmpty || chapters.any((c) => c.id == next.id)) { nextError = true; }
-        else { chapters.add(next); }
+        else { chapters.add(next); widget.cacheSession?.register(next.id, next.pages); }
       });
       schedulePageWindow();
       if (noNext) updateVerticalPosition();
@@ -213,6 +235,7 @@ class _ComicReaderState extends State<ComicReader> {
   }
   void changeDirection(ReadingDirection value) {
     if (direction == value) return;
+    widget.cacheSession?.setScrolling(_cacheOwner, false);
     setState(() {
       direction = value;
       if (value == ReadingDirection.vertical) { needsRestore = true; restoring = current > 0; }
@@ -281,6 +304,8 @@ class _ComicReaderState extends State<ComicReader> {
         child: segment.pages.isEmpty ? const Center(child: Text('Tidak ada halaman untuk chapter ini.', style: TextStyle(color: Colors.white)))
         : direction == ReadingDirection.vertical
         ? NotificationListener<ScrollNotification>(onNotification: (n) {
+            if (n is ScrollStartNotification) widget.cacheSession?.setScrolling(_cacheOwner, true);
+            if (n is ScrollEndNotification) widget.cacheSession?.setScrolling(_cacheOwner, false);
             if (n is UserScrollNotification && n.direction != ScrollDirection.idle) restoring = false;
             if (n is ScrollUpdateNotification) { schedulePositionUpdate(); schedulePageWindow(); }
             if (n is ScrollEndNotification) { positionTimer?.cancel(); updateVerticalPosition(); schedulePageWindow(); }
