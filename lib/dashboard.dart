@@ -113,9 +113,11 @@ class TrendingController extends ChangeNotifier {
 }
 
 class KomoraDashboard extends StatefulWidget {
-  const KomoraDashboard({super.key, required this.onSearch, this.motionEnabled});
+  const KomoraDashboard({super.key, required this.onSearch, this.motionEnabled, this.bannerLoader});
   final VoidCallback onSearch;
   final bool Function()? motionEnabled;
+  @visibleForTesting
+  final Future<List<Manga>> Function()? bannerLoader;
   @override
   State<KomoraDashboard> createState() => _KomoraDashboardState();
 }
@@ -155,7 +157,7 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
   }
 
   void reload() {
-    banner = catalog.trending('daily');
+    banner = widget.bannerLoader?.call() ?? catalog.trending('daily');
     latest = catalog.latest();
     unawaited(
       banner.then<void>((_) {}, onError: (Object _, StackTrace _) {}),
@@ -185,7 +187,7 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
       controller: scrollController,
       padding: const EdgeInsets.fromLTRB(0, headerHeight, 0, 104),
       children: [
-        Stack(key: const ValueKey('dashboard-banner-area'), clipBehavior: Clip.none, children: [Padding(padding: const EdgeInsets.only(bottom: 24), child: FutureBuilder<List<Manga>>(
+        Column(key: const ValueKey('dashboard-banner-area'), children: [FutureBuilder<List<Manga>>(
           future: banner,
           builder: (context, snapshot) {
             if (snapshot.connectionState != ConnectionState.done) {
@@ -199,9 +201,10 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
             }
             slides = bannerSlides(snapshot.data ?? []);
             if (slides.isEmpty) return const Text('Belum ada komik trending.');
-            return SizedBox(
+            return Column(children: [SizedBox(
+              key: const ValueKey('dashboard-banner-image'),
               height: 230,
-              child: Stack(children: [Positioned.fill(child: PageView.builder(
+              child: PageView.builder(
                 controller: pageController,
                 itemCount: slides.length,
                 onPageChanged: (i) => setState(() => active = i),
@@ -210,8 +213,7 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
                   child: Stack(
                       fit: StackFit.expand,
                       children: [
-                        Cover(url: slides[i].banner, alignment: Alignment.topCenter),
-                        Positioned(top: 44, right: 12, child: SourceBadge(source: slides[i].source)),
+                        Cover(url: slides[i].banner, alignment: Alignment.center),
                         const DecoratedBox(
                           decoration: BoxDecoration(
                             gradient: LinearGradient(
@@ -224,7 +226,7 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
                         Positioned(
                           left: 18,
                           right: 18,
-                          bottom: 36,
+                          bottom: 18,
                           child: Text(
                             slides[i].title,
                             maxLines: 2,
@@ -236,7 +238,6 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
                             ),
                           ),
                         ),
-                        Positioned(bottom: 0, left: 0, right: 0, height: 20, child: DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.transparent, colors.surface])))),
                         Positioned(top: 12, left: 14, child: TweenAnimationBuilder<double>(key: ValueKey('rank-$i-${i == active}'),
                           tween: Tween(begin: i == active && i < 3 && !MediaQuery.disableAnimationsOf(context) ? .8 : 1, end: 1),
                           duration: const Duration(milliseconds: 400), curve: Curves.easeOutBack,
@@ -245,13 +246,15 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
                       ],
                   ),
                 ),
-              )),
-              Positioned(left: 20, right: 20, top: 10, child: BannerIndicators(count: slides.length, active: active)),
-              ]),
-            );
+              ),
+            ),
+            const SizedBox(height: 12),
+            BannerIndicators(count: slides.length, active: active),
+            ]);
           },
-        )),
-        Positioned(bottom: 0, left: 20, right: 20, child: KomoraSearchBox(onTap: widget.onSearch)),
+        ),
+        const SizedBox(height: 16),
+        Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: KomoraSearchBox(onTap: widget.onSearch)),
         ]),
         const SizedBox(height: 28),
         Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: sectionTitle(context, 'Lanjutkan membaca', icon: Icons.menu_book_rounded)),
@@ -335,7 +338,7 @@ class BannerIndicators extends StatelessWidget {
   @override Widget build(BuildContext context) => Semantics(label: 'Banner ${active + 1} dari $count', child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
     for (var i = (active - 4).clamp(0, (count - 5).clamp(0, count)); i < count && i < (active - 4).clamp(0, (count - 5).clamp(0, count)) + 5; i++) AnimatedContainer(key: ValueKey('banner-dot-$i'), duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 220),
       margin: const EdgeInsets.symmetric(horizontal: 3), width: i == active ? 18 : 6, height: 6,
-      decoration: BoxDecoration(color: i == active ? Colors.white : Colors.white60, borderRadius: BorderRadius.circular(4))),
+      decoration: BoxDecoration(color: i == active ? Theme.of(context).colorScheme.primary : Theme.of(context).colorScheme.outlineVariant, borderRadius: BorderRadius.circular(4))),
   ]));
 }
 

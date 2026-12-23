@@ -10,6 +10,40 @@ void main() {
     expect(bannerSlides(items).map((item) => item.id), ['0', '1', '2', '3', '4']);
     expect(items.length, 8);
   });
+  for (final width in [320.0, 390.0]) {
+    testWidgets('banner rapi dan fokus tengah pada lebar $width', (tester) async {
+      tester.view.physicalSize = Size(width, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final slides = List.generate(7, (i) => Manga(id: '$i', title: i == 0 ? 'Judul komik yang sangat panjang sampai melebihi satu baris' : 'Komik $i', cover: '', banner: '', description: ''));
+      await tester.pumpWidget(MaterialApp(home: MediaQuery(data: MediaQueryData(size: Size(width, 850), textScaler: const TextScaler.linear(1.4), disableAnimations: true),
+        child: Scaffold(body: KomoraDashboard(onSearch: () {}, bannerLoader: () async => slides)))));
+      await tester.pump(); await tester.pump(const Duration(milliseconds: 100));
+      final image = tester.getRect(find.byKey(const ValueKey('dashboard-banner-image')));
+      final indicator = tester.getRect(find.byType(BannerIndicators));
+      final search = tester.getRect(find.byType(KomoraSearchBox).first);
+      expect(indicator.top, greaterThanOrEqualTo(image.bottom));
+      expect(search.top, greaterThan(indicator.bottom));
+      expect(tester.widget<PageView>(find.byType(PageView)).childrenDelegate.estimatedChildCount, 5);
+      expect(tester.widget<Cover>(find.descendant(of: find.byType(PageView), matching: find.byType(Cover)).first).alignment, Alignment.center);
+      expect(find.descendant(of: find.byType(PageView), matching: find.byType(SourceBadge)), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+  testWidgets('banner otomatis kembali ke pertama setelah kelima', (tester) async {
+    final slides = List.generate(7, (i) => Manga(id: '$i', title: 'Komik $i', cover: '', banner: '', description: ''));
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: KomoraDashboard(onSearch: () {}, bannerLoader: () async => slides))));
+    await tester.pump(); await tester.pump(const Duration(milliseconds: 100));
+    final view = tester.widget<PageView>(find.byType(PageView));
+    view.controller!.jumpToPage(4);
+    await tester.pump();
+    expect(find.text('#5'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('#1'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
   for (final size in [const Size(320, 640), const Size(390, 844), const Size(700, 900)]) {
     testWidgets('header dan banner bertemu pada lebar ${size.width}', (tester) async {
       tester.view.physicalSize = size;
