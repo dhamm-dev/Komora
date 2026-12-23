@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:komora/komikindo.dart';
+import 'dart:io';
 
 void main() {
   test('tanggal chapter hanya memakai tanggal pasti dari sumber', () {
@@ -35,6 +36,37 @@ void main() {
     expect(result.length, 1);
     expect(result.single.id, 'komikindo:/komik/contoh/');
     expect(result.single.title, 'Contoh');
+  });
+  test('katalog baru membaca kartu dan menolak tautan luar atau duplikat', () {
+    final result = KomikIndo.parseCatalog('''
+      <article class="k3-card k3-archive"><a class="k3-picture" href="/komik/a/"><img src="https://komikindo.sh/a.jpg"></a>
+        <div class="k3-copy"><h3><a href="https://komikindo.sh/komik/a/">Judul A</a></h3></div></article>
+      <article class="k3-card k3-archive"><div class="k3-copy"><h3><a href="/komik/a/">Duplikat</a></h3></div></article>
+      <article class="k3-card k3-archive"><div class="k3-copy"><h3><a href="https://example.com/komik/b/">Luar</a></h3></div></article>''');
+    expect(result, hasLength(1));
+    expect(result.single.id, 'komikindo:/komik/a/');
+    expect(result.single.title, 'Judul A');
+    expect(result.single.cover, 'https://komikindo.sh/a.jpg');
+  });
+  test('hasil kosong berbeda dari format halaman yang berubah', () async {
+    final empty = KomikIndo(fetch: (_) async => '<body class="search-no-results"><p class="k3-noresult">Tidak ada hasil</p></body>');
+    expect(await empty.browse(query: 'tidak ada'), isEmpty);
+    final changed = KomikIndo(fetch: (_) async => '<body><div class="unknown-result">Judul</div></body>');
+    await expectLater(changed.browse(), throwsFormatException);
+    final end = KomikIndo(fetch: (_) async => throw const HttpException('HTTP 404'));
+    expect(await end.browse(page: 2), isEmpty);
+    await expectLater(end.browse(), throwsA(isA<HttpException>()));
+  });
+  test('detail situs baru membaca rating dan sinopsis', () {
+    final result = KomikIndo.parseDetails('''<nav><a href="/genres/action/">Action</a></nav>
+      <div class="ks-genres"><a href="/genres/fantasy/">Fantasy</a></div>
+      <div class="ks-kicker"><strong><svg></svg> 9.17</strong></div>
+      <span><b>Status:</b> Berjalan</span><section id="sinopsis"><p itemprop="description">Cerita lengkap</p></section>''');
+    final data = result['data'] as Map<String, dynamic>;
+    expect(data['description'], 'Cerita lengkap');
+    expect(data['status_label'], 'Ongoing');
+    expect(data['user_rate'], 9.17);
+    expect((data['taxonomy'] as Map)['Genre'], [{'name': 'Fantasy'}]);
   });
   test('chapter dan gambar hanya dari isi yang sesuai', () {
     final chapters = KomikIndo.parseChapters('''<span class="lchx"><a href="https://komikindo.sh/contoh-chapter-2/">Chapter <chapter>2</chapter></a></span>

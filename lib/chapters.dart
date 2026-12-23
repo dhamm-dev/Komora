@@ -74,9 +74,43 @@ class FavoriteStore {
   }
 }
 
+class DownloadedComic {
+  DownloadedComic(this.comicId, this.title, this.cover, this.chapters);
+  final String comicId, title;
+  String cover;
+  final List<OfflineChapter> chapters;
+}
+
+List<DownloadedComic> groupDownloadedComics(List<OfflineChapter> downloads) {
+  final groups = <String, DownloadedComic>{};
+  for (final item in downloads) {
+    final group = groups.putIfAbsent(item.comicId, () => DownloadedComic(item.comicId, item.comicTitle, item.cover, []));
+    if (group.cover.isEmpty && item.cover.isNotEmpty) group.cover = item.cover;
+    group.chapters.add(item);
+  }
+  return groups.values.toList();
+}
+
+Future<void> openDownloadedChapter(BuildContext context, OfflineChapter item) async {
+  final records = await ReadingStore.all();
+  final previous = records.where((r) => r.id == item.comicId).firstOrNull;
+  final record = ReadingRecord(
+    id: item.comicId, title: item.comicTitle, cover: item.cover, chapterId: item.chapterId,
+    chapterLabel: item.chapterLabel, page: previous?.chapterId == item.chapterId ? previous!.page : 0,
+    finished: previous?.finished ?? <String>{},
+    chapterProgress: {...?previous?.chapterProgress, item.chapterId: previous?.chapterProgress[item.chapterId] ?? 0},
+  );
+  await ReadingStore.save(record);
+  if (!context.mounted) return;
+  await Navigator.push(context, MaterialPageRoute<void>(
+    settings: const RouteSettings(name: '/reader'), builder: (_) => ChapterReaderPage(record: record)));
+}
+
 class FavoritesPage extends StatefulWidget {
-  const FavoritesPage({super.key, this.initialTab = 0});
+  const FavoritesPage({super.key, this.initialTab = 0, this.offlineManager});
   final int initialTab;
+  @visibleForTesting
+  final OfflineManager? offlineManager;
   @override
   State<FavoritesPage> createState() => _FavoritesPageState();
 }
@@ -85,6 +119,7 @@ class _FavoritesPageState extends State<FavoritesPage> with WidgetsBindingObserv
   late int tab;
   String query = '';
   bool alphabetical = false;
+  OfflineManager get downloadsManager => widget.offlineManager ?? OfflineManager.instance;
   @override
   void initState() {
     super.initState();
@@ -96,44 +131,19 @@ class _FavoritesPageState extends State<FavoritesPage> with WidgetsBindingObserv
   }
   @override void dispose() { WidgetsBinding.instance.removeObserver(this); super.dispose(); }
 
-  Future<void> openOffline(OfflineChapter item) async {
-    final records = await ReadingStore.all();
-    final previous = records.where((r) => r.id == item.comicId).firstOrNull;
-    final record = ReadingRecord(
-      id: item.comicId,
-      title: item.comicTitle,
-      cover: item.cover,
-      chapterId: item.chapterId,
-      chapterLabel: item.chapterLabel,
-      page: previous?.chapterId == item.chapterId ? previous!.page : 0,
-      finished: previous?.finished ?? <String>{},
-      chapterProgress: {...?previous?.chapterProgress, item.chapterId: previous?.chapterProgress[item.chapterId] ?? 0},
-    );
-    await ReadingStore.save(record);
-    if (mounted) {
-      Navigator.push(
-        context,
-        MaterialPageRoute<void>(
-          settings: const RouteSettings(name: '/reader'),
-          builder: (_) => ChapterReaderPage(record: record),
-        ),
-      );
-    }
-  }
-
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: Listenable.merge([
       favoriteChanges,
       readingChanges,
-      OfflineManager.instance,
+      downloadsManager,
       newChapterChanges,
     ]),
     builder: (context, _) => FutureBuilder<List<Object>>(
       future: Future.wait<Object>([
         FavoriteStore.all(),
         ReadingStore.all(),
-        OfflineManager.instance.all(),
+        downloadsManager.all(),
         NewChapterStore.all(),
       ]),
       builder: (context, snapshot) {
@@ -153,8 +163,9 @@ class _FavoritesPageState extends State<FavoritesPage> with WidgetsBindingObserv
         if (alphabetical) {
           favorites.sort((a, b) => a.title.compareTo(b.title));
           history.sort((a, b) => a.title.compareTo(b.title));
-          downloads.sort((a, b) => a.comicTitle.compareTo(b.comicTitle));
         }
+        final downloadGroups = groupDownloadedComics(downloads);
+        if (alphabetical) downloadGroups.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
         final term = query.toLowerCase();
         final visibleFavorites = favorites
             .where((e) => e.title.toLowerCase().contains(term))
@@ -162,10 +173,10 @@ class _FavoritesPageState extends State<FavoritesPage> with WidgetsBindingObserv
         final visibleHistory = history
             .where((e) => e.title.toLowerCase().contains(term))
             .toList();
-        final visibleDownloads = downloads
-            .where((e) => e.comicTitle.toLowerCase().contains(term))
+        final visibleDownloads = downloadGroups
+            .where((e) => e.title.toLowerCase().contains(term))
             .toList();
-        final count = [favorites.length, history.length, downloads.length][tab];
+        final count = [favorites.length, history.length, downloadGroups.length][tab];
         final empty = [
           visibleFavorites.isEmpty,
           visibleHistory.isEmpty,
@@ -186,7 +197,7 @@ class _FavoritesPageState extends State<FavoritesPage> with WidgetsBindingObserv
                             ?.copyWith(fontWeight: FontWeight.w900),
                       ),
                       Text(
-                        '$count ${tab == 2 ? 'chapter' : 'komik'} tersimpan',
+                        tab == 2 ? '$count komik · ${downloads.length} chapter tersimpan' : '$count komik tersimpan',
                       ),
                     ],
                   ),
@@ -227,22 +238,22 @@ class _FavoritesPageState extends State<FavoritesPage> with WidgetsBindingObserv
                 label: Text(alphabetical ? 'Urut: Judul' : 'Urut: Terbaru'),
               ),
             ),
-            if (OfflineManager.instance.running)
+            if (downloadsManager.running)
               ListTile(
-                title: Text(OfflineManager.instance.status),
+                title: Text(downloadsManager.status),
                 subtitle: LinearProgressIndicator(
-                  value: OfflineManager.instance.total == 0
+                  value: downloadsManager.total == 0
                       ? null
-                      : OfflineManager.instance.done /
-                            OfflineManager.instance.total,
+                      : downloadsManager.done /
+                            downloadsManager.total,
                 ),
               ),
-            if (!OfflineManager.instance.running &&
-                OfflineManager.instance.remaining.isNotEmpty)
+            if (!downloadsManager.running &&
+                downloadsManager.remaining.isNotEmpty)
               ListTile(
-                title: Text(OfflineManager.instance.status),
+                title: Text(downloadsManager.status),
                 trailing: TextButton(
-                  onPressed: OfflineManager.instance.retry,
+                  onPressed: downloadsManager.retry,
                   child: const Text('Coba lagi'),
                 ),
               ),
@@ -339,39 +350,17 @@ class _FavoritesPageState extends State<FavoritesPage> with WidgetsBindingObserv
                     leading: ClipRRect(borderRadius: BorderRadius.circular(8), child: SizedBox(
                       width: 56,
                       height: 72,
-                      child: ComicCover(url: item.cover, id: item.comicId),
+                      child: ComicCover(url: item.cover, id: item.comicId, errorWidget: const ColoredBox(
+                        color: Color(0xff513a30), child: Icon(Icons.menu_book, color: Colors.white70))),
                     )),
-                    title: Text(item.comicTitle, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
-                    subtitle: Text(
-                      '${item.chapterLabel} · ${comicSource(item.comicId)}',
-                    ),
-                    onTap: () => openOffline(item),
-                    trailing: IconButton(
-                      tooltip: 'Hapus unduhan',
-                      icon: const Icon(Icons.delete_outline),
-                      onPressed: () async {
-                        final yes = await showDialog<bool>(
-                          context: context,
-                          builder: (context) => AlertDialog(
-                            title: const Text('Hapus unduhan?'),
-                            content: Text(item.chapterLabel),
-                            actions: [
-                              TextButton(
-                                onPressed: () => Navigator.pop(context, false),
-                                child: const Text('Batal'),
-                              ),
-                              TextButton(
-                                onPressed: () => Navigator.pop(context, true),
-                                child: const Text('Hapus'),
-                              ),
-                            ],
-                          ),
-                        );
-                        if (yes == true) {
-                          await OfflineManager.instance.remove(item);
-                        }
-                      },
-                    ),
+                    title: Text(item.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+                    subtitle: Text('${comicSource(item.comicId)} · ${item.chapters.length} chapter'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () async {
+                      await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => DownloadedComicPage(
+                        comicId: item.comicId, title: item.title, manager: downloadsManager)));
+                      if (mounted) setState(() {});
+                    },
                   ),
                 ),
               ]),
@@ -380,6 +369,49 @@ class _FavoritesPageState extends State<FavoritesPage> with WidgetsBindingObserv
         );
       },
     ),
+  );
+}
+
+class DownloadedComicPage extends StatelessWidget {
+  const DownloadedComicPage({super.key, required this.comicId, required this.title, required this.manager});
+  final String comicId, title;
+  final OfflineManager manager;
+
+  @override Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis)),
+    body: AnimatedBuilder(animation: Listenable.merge([manager, readingChanges]), builder: (context, _) =>
+      FutureBuilder<List<Object>>(future: Future.wait<Object>([manager.all(), ReadingStore.all()]), builder: (context, snapshot) {
+        if (!snapshot.hasData) return const Center(child: MoraLoading());
+        final chapters = (snapshot.data![0] as List<OfflineChapter>).where((item) => item.comicId == comicId).toList()
+          ..sort((a, b) => b.number.compareTo(a.number));
+        final record = (snapshot.data![1] as List<ReadingRecord>).where((item) => item.id == comicId).firstOrNull;
+        if (chapters.isEmpty) return const Center(child: Text('Belum ada chapter yang diunduh.'));
+        return ListView.builder(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 32), itemCount: chapters.length + 1,
+          itemBuilder: (context, index) {
+            if (index == 0) {
+              return Padding(padding: const EdgeInsets.only(bottom: 12),
+                child: Text('${chapters.length} chapter terunduh', style: Theme.of(context).textTheme.titleMedium));
+            }
+            final item = chapters[index - 1];
+            final finished = record?.finished.contains(item.chapterId) == true;
+            final progress = record?.chapterProgress[item.chapterId];
+            return Card(child: ListTile(
+              title: Text(item.chapterLabel, maxLines: 2, overflow: TextOverflow.ellipsis),
+              subtitle: finished ? const Text('Selesai dibaca') : progress != null ? Text('Sedang dibaca · $progress%') : null,
+              onTap: () => openDownloadedChapter(context, item),
+              trailing: IconButton(tooltip: 'Hapus unduhan', icon: const Icon(Icons.delete_outline), onPressed: () async {
+                final yes = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+                  title: const Text('Hapus unduhan?'), content: Text(item.chapterLabel), actions: [
+                    TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Batal')),
+                    TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Hapus')),
+                  ]));
+                if (yes == true) await manager.remove(item);
+              }),
+            ));
+          },
+        );
+      })),
   );
 }
 
@@ -394,15 +426,16 @@ class LibrarySourceLabel extends StatelessWidget {
 }
 
 class ComicCover extends StatelessWidget {
-  const ComicCover({super.key, required this.url, this.id});
+  const ComicCover({super.key, required this.url, this.id, this.errorWidget});
   final String url;
   final String? id;
+  final Widget? errorWidget;
   @override
   Widget build(BuildContext context) => id != null && isRemovedSource(id!)
       ? const ColoredBox(color: Color(0xff513a30), child: Icon(Icons.menu_book, color: Colors.white70))
       : url.startsWith('https://')
-      ? CachedComicImage(url: url)
-      : const ColoredBox(color: Color(0xff513a30));
+      ? CachedComicImage(url: url, errorWidget: errorWidget)
+      : errorWidget ?? const ColoredBox(color: Color(0xff513a30));
 }
 
 class CoverHero extends StatefulWidget {

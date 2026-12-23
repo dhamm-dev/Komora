@@ -18,6 +18,8 @@ class KomikIndoChapter {
 }
 
 class KomikIndo {
+  KomikIndo({this.fetch});
+  final Future<String> Function(Uri)? fetch;
   static Uri _url(String path) {
     final uri = Uri.https('komikindo.sh', path);
     if (!uri.path.startsWith('/')) throw const FormatException('URL sumber tidak valid');
@@ -30,6 +32,7 @@ class KomikIndo {
     return path;
   }
   Future<String> _get(Uri url) async {
+    if (fetch != null) return fetch!(url);
     final file = await KomoraCache.instance.get(url, ttl: const Duration(minutes: 15), headers: {HttpHeaders.userAgentHeader: 'Mozilla/5.0 Komora/1.0'});
     return file.readAsString();
   }
@@ -37,18 +40,31 @@ class KomikIndo {
     final uri = query.isEmpty ? Uri.https('komikindo.sh', page <= 1 ? '/daftar-manga/' : '/daftar-manga/page/$page/',
         genres.isEmpty ? null : {'genre[]': genres.first})
         : Uri.https('komikindo.sh', page <= 1 ? '/' : '/page/$page/', {'s': query});
-    return parseCatalog(await _get(uri));
+    try {
+      final body = await _get(uri);
+      final doc = html.parse(body);
+      if (doc.querySelector('.animposx, article.k3-card.k3-archive, .k3-noresult, body.search-no-results') == null) {
+        throw const FormatException('Format katalog KomikIndo tidak dikenali');
+      }
+      return parseCatalog(body);
+    } on HttpException catch (error) {
+      if (page > 1 && error.message == 'HTTP 404') return [];
+      rethrow;
+    }
   }
   static List<KomikIndoComic> parseCatalog(String body) {
     final doc = html.parse(body);
     final result = <KomikIndoComic>[];
-    for (final card in doc.querySelectorAll('.animposx')) {
-      final link = card.querySelector('.tt h3 a');
-      final uri = Uri.tryParse(link?.attributes['href'] ?? '');
+    final seen = <String>{};
+    for (final card in doc.querySelectorAll('.animposx, article.k3-card.k3-archive')) {
+      final link = card.querySelector('.tt h3 a, .k3-copy h3 a');
+      final raw = Uri.tryParse(link?.attributes['href'] ?? '');
+      final uri = raw == null ? null : Uri.https('komikindo.sh', '/').resolveUri(raw);
       final title = link?.text.trim() ?? '';
       final img = card.querySelector('img');
       final cover = img?.attributes['data-src'] ?? img?.attributes['src'] ?? '';
-      if (uri == null || uri.host != 'komikindo.sh' || !uri.path.startsWith('/komik/') || title.isEmpty) continue;
+      if (uri == null || uri.scheme != 'https' || uri.host != 'komikindo.sh' || uri.hasPort || uri.userInfo.isNotEmpty ||
+          !uri.path.startsWith('/komik/') || title.isEmpty || !seen.add(uri.path)) { continue; }
       result.add(KomikIndoComic('$komikindoPrefix${uri.path}', title, cover));
     }
     return result;
@@ -62,8 +78,10 @@ class KomikIndo {
     final paragraphs = root?.querySelectorAll('p') ?? [];
     String clean(String text) => text.replaceAll(RegExp(r'\s+'), ' ').trim();
     final description = paragraphs.isEmpty ? clean(root?.text ?? '') : paragraphs.map((p) => clean(p.text)).where((p) => p.isNotEmpty).join('\n\n');
-    final genres = doc.querySelectorAll('a[href*="/genres/"]').map((e) => {'name': e.text.trim()}).where((e) => e['name']!.isNotEmpty).toList();
-    final ratingNode = doc.querySelector('[itemprop="ratingValue"]');
+    final genreSection = doc.querySelector('.ks-genres');
+    final genreLinks = genreSection != null ? genreSection.querySelectorAll('a[href*="/genres/"]') : doc.querySelectorAll('a[href*="/genres/"]');
+    final genres = genreLinks.map((e) => {'name': e.text.trim()}).where((e) => e['name']!.isNotEmpty).toList();
+    final ratingNode = doc.querySelector('[itemprop="ratingValue"]') ?? doc.querySelector('.ks-kicker strong');
     final parsedRating = num.tryParse((ratingNode?.attributes['content'] ?? ratingNode?.text ?? '').trim());
     final rating = parsedRating != null && parsedRating > 0 && parsedRating <= 10 ? parsedRating : null;
     String? status;
