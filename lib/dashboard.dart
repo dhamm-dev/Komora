@@ -300,7 +300,7 @@ class _KomoraDashboardState extends State<KomoraDashboard> {
       child: Row(children: [const NotificationHeaderButton(), const Spacer(), TextButton(onPressed: () {
         if (!scrollController.hasClients) return;
         if (MediaQuery.disableAnimationsOf(context)) { scrollController.jumpTo(0); } else { scrollController.animateTo(0, duration: const Duration(milliseconds: 500), curve: Curves.easeOutCubic); }
-      }, child: Image.asset('assets/komora-wordmark.png', width: 162, height: 42, fit: BoxFit.contain, semanticLabel: 'Komora'))])))]));
+      }, child: Image.asset('assets/komora-wordmark.png', width: 162, height: 42, fit: BoxFit.contain, semanticLabel: 'Komora')), const DownloadProgressButton()])))]));
   }
 }
 

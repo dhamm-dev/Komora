@@ -65,7 +65,7 @@ class _ComicReaderState extends State<ComicReader> {
     super.initState();
     chapters = [ReaderChapter(id: widget.chapterId, title: widget.title, pages: widget.pages)];
     current = widget.pages.isEmpty ? 0 : widget.initialPage.clamp(0, widget.pages.length - 1);
-    for (var i = (current - 2).clamp(0, widget.pages.length); i < widget.pages.length && i <= current + 2; i++) {
+    for (var i = (current - 2).clamp(0, widget.pages.length); i < widget.pages.length && i <= current + 5; i++) {
       activePages.add(pageKey(0, i));
     }
     widget.cacheSession?.attach(_cacheOwner, widget.chapterId, widget.pages);
@@ -149,7 +149,9 @@ class _ComicReaderState extends State<ComicReader> {
       }
       if (first < 0) return;
       final start = (first - 2).clamp(0, keys.length);
-      final end = (last + 3).clamp(0, keys.length);
+      // Keep a few more upcoming pages ready so a fast offline scroll does not
+      // repeatedly wait for the next image to be decoded at the viewport edge.
+      final end = (last + 6).clamp(0, keys.length);
       final next = <String>{
         for (var i = start; i < end; i++)
           if (chapterIndices[i] >= currentChapter - 1 || (i >= first && i <= last)) keys[i],

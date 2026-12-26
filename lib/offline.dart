@@ -57,6 +57,39 @@ class OfflineManager extends ChangeNotifier {
   Timer? _poll;
   bool _inWorker = false;
 
+  Future<Directory> _inbox() async => Directory('${(await _root()).path}/.queue-inbox').create(recursive: true);
+
+  Future<List<File>> _inboxFiles() async {
+    final files = await (await _inbox()).list().where((entry) => entry is File && entry.path.endsWith('.json')).cast<File>().toList();
+    files.sort((a, b) => a.path.compareTo(b.path));
+    return files;
+  }
+
+  Future<List<OfflineChapter>> _readInbox() async {
+    final chapters = <OfflineChapter>[];
+    for (final file in await _inboxFiles()) {
+      try {
+        chapters.addAll((jsonDecode(await file.readAsString()) as List).whereType<Map<String, dynamic>>().map(OfflineChapter.fromJson));
+      } on FileSystemException { /* A worker may have consumed this batch. */ }
+    }
+    return chapters;
+  }
+
+  List<OfflineChapter> _unique(Iterable<OfflineChapter> items) {
+    final seen = <String>{};
+    return items.where((item) => seen.add(item.chapterId)).toList();
+  }
+
+  Future<void> _consumeInbox() async {
+    for (final file in await _inboxFiles()) {
+      final batch = (jsonDecode(await file.readAsString()) as List).whereType<Map<String, dynamic>>().map(OfflineChapter.fromJson);
+      remaining = _unique([...remaining, ...batch]);
+      // Save before deleting: a worker interrupted here can safely replay the batch.
+      await _saveQueue();
+      await file.delete();
+    }
+  }
+
   Future<void> _writeStatus() async {
     if (!_inWorker) return;
     final prefs = await SharedPreferences.getInstance();
@@ -86,29 +119,35 @@ class OfflineManager extends ChangeNotifier {
       done = data['done'] as int? ?? 0;
       total = data['total'] as int? ?? 0;
       status = data['status'] as String? ?? '';
-      remaining = (jsonDecode(prefs.getString(_queueKey) ?? '[]') as List).whereType<Map<String, dynamic>>().map(OfflineChapter.fromJson).toList();
-      if (running && !await Workmanager().isScheduledByUniqueName(_offlineWorkerName)) {
+      remaining = _unique([...(jsonDecode(prefs.getString(_queueKey) ?? '[]') as List).whereType<Map<String, dynamic>>().map(OfflineChapter.fromJson), ...await _readInbox()]);
+      final scheduled = await Workmanager().isScheduledByUniqueName(_offlineWorkerName);
+      if (running && !scheduled) {
         running = false;
         status = 'Unduhan terhenti. Coba lagi untuk melanjutkan.';
         await prefs.setString(_statusKey, jsonEncode({'running': false, 'done': done, 'total': total, 'status': status}));
       }
+      if (!running && scheduled) running = true;
+      total = done + remaining.length;
       notifyListeners();
       if (!running) { _poll?.cancel(); _poll = null; }
     } catch (_) { /* Keep the last visible status. */ }
   }
 
   Future<void> _enqueue(List<OfflineChapter> selection) async {
-    remaining = List.of(selection); total = remaining.length; done = 0; running = true;
-    status = 'Menunggu unduhan...'; notifyListeners();
     try {
       await requestDownloadNotificationPermission();
-      await _saveQueue();
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_statusKey, jsonEncode({'running': true, 'done': 0, 'total': total, 'status': status}));
+      final inbox = await _inbox();
+      final name = '${DateTime.now().microsecondsSinceEpoch}-${identityHashCode(selection)}';
+      final temporary = File('${inbox.path}/$name.tmp');
+      await temporary.writeAsString(jsonEncode(selection.map((e) => e.toJson()).toList()), flush: true);
+      await temporary.rename('${inbox.path}/$name.json');
+      remaining = _unique([...remaining, ...selection]);
+      total = done + remaining.length; running = true;
+      status = 'Menunggu unduhan...'; notifyListeners();
       await Workmanager().initialize(chapterNotificationDispatcher);
       await Workmanager().registerOneOffTask(_offlineWorkerName, offlineWorkerTask,
         constraints: Constraints(networkType: NetworkType.connected),
-        existingWorkPolicy: ExistingWorkPolicy.keep,
+        existingWorkPolicy: ExistingWorkPolicy.update,
         foregroundServiceConfig: ForegroundServiceConfig(notificationTitle: 'Mengunduh chapter',
           notificationText: 'Menyiapkan unduhan...', notificationChannelId: 'komora_chapter_downloads',
           notificationChannelName: 'Unduhan chapter', notificationId: _offlineNotification,
@@ -123,6 +162,7 @@ class OfflineManager extends ChangeNotifier {
   Future<bool> runBackgroundQueue() async {
     _inWorker = true;
     await restoreQueue();
+    await _consumeInbox();
     if (remaining.isEmpty) return true;
     await start(List.of(remaining));
     final success = remaining.isEmpty || _cancelled;
@@ -147,7 +187,7 @@ class OfflineManager extends ChangeNotifier {
     await prefs.reload();
     try {
       final saved = jsonDecode(prefs.getString(_queueKey) ?? '[]') as List;
-      remaining = saved.whereType<Map<String, dynamic>>().map(OfflineChapter.fromJson).toList();
+      remaining = _unique([...saved.whereType<Map<String, dynamic>>().map(OfflineChapter.fromJson), if (!_inWorker) ...await _readInbox()]);
       total = remaining.length;
       done = 0;
       if (remaining.isNotEmpty) status = 'Unduhan tertunda. Tekan Coba lagi untuk melanjutkan.';
@@ -207,8 +247,15 @@ class OfflineManager extends ChangeNotifier {
   }
   Future<void> retry() => start(List.of(remaining));
   Future<void> start(List<OfflineChapter> selection) async {
-    if (running || selection.isEmpty) return;
+    if (selection.isEmpty) return;
     if (Platform.isAndroid && !_inWorker && _testRoot == null) { await _enqueue(selection); return; }
+    if (running) {
+      remaining = _unique([...remaining, ...selection]);
+      total = done + remaining.length;
+      await _saveQueue();
+      notifyListeners();
+      return;
+    }
     remaining = List.of(selection); total = remaining.length; done = 0; _cancelled = false; running = true; status = 'Menyiapkan unduhan...'; notifyListeners();
     try {
       await _saveQueue();

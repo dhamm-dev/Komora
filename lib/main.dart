@@ -46,8 +46,10 @@ class _KomoraState extends State<Komora> with WidgetsBindingObserver {
   final messengerKey = GlobalKey<ScaffoldMessengerState>();
   late Appearance appearance;
   Timer? updateTimer;
+  Timer? noticeTimer;
   Timer? cacheTimer;
   String? lastUpdateNotice;
+  String? updateNotice;
   @override
   void initState() {
     super.initState();
@@ -78,7 +80,7 @@ class _KomoraState extends State<Komora> with WidgetsBindingObserver {
   }
   void openExplore() => navigateTo(1);
   void openUpdate() => navigateTo(3);
-  @override void dispose() { exploreNavigationRequests.removeListener(openExplore); updateNotificationOpens.removeListener(openUpdate); updateTimer?.cancel(); cacheTimer?.cancel(); WidgetsBinding.instance.removeObserver(this); appearance.removeListener(refreshAppearance); appearance.dispose(); super.dispose(); }
+  @override void dispose() { exploreNavigationRequests.removeListener(openExplore); updateNotificationOpens.removeListener(openUpdate); updateTimer?.cancel(); noticeTimer?.cancel(); cacheTimer?.cancel(); WidgetsBinding.instance.removeObserver(this); appearance.removeListener(refreshAppearance); appearance.dispose(); super.dispose(); }
   @override void didChangeAppLifecycleState(AppLifecycleState state) { if (state == AppLifecycleState.resumed) checkUpdates(); }
   Future<void> checkUpdates() async {
     if (updates.busy) return;
@@ -95,10 +97,9 @@ class _KomoraState extends State<Komora> with WidgetsBindingObserver {
     final notice = '${updates.available!.version}:${updates.downloaded}';
     if (notice == lastUpdateNotice) return;
     lastUpdateNotice = notice;
-    messengerKey.currentState?.showSnackBar(SnackBar(
-      content: Text(updates.downloaded ? 'Pembaruan ${updates.available!.version} siap dipasang.' : 'Pembaruan ${updates.available!.version} tersedia.'),
-      action: SnackBarAction(label: 'Lihat', onPressed: () => navigateTo(3)),
-    ));
+    setState(() => updateNotice = updates.downloaded ? 'Pembaruan ${updates.available!.version} siap dipasang.' : 'Pembaruan ${updates.available!.version} tersedia.');
+    noticeTimer?.cancel();
+    noticeTimer = Timer(const Duration(seconds: 8), () { if (mounted) setState(() => updateNotice = null); });
   }
 
   void setMode(ThemeMode value) {
@@ -120,7 +121,7 @@ class _KomoraState extends State<Komora> with WidgetsBindingObserver {
         final colors = Theme.of(context).colorScheme;
         return Scaffold(
         extendBody: true,
-        body: DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
+        body: Stack(children: [Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
           colors: appearance.background == BackgroundStyle.oled ? [colors.surface, colors.surface] : [colors.primaryContainer.withValues(alpha: .38), colors.surface], stops: const [0, .55])), child: SafeArea(bottom: false,
           child: AnimatedSwitcher(
             duration: MediaQuery.disableAnimationsOf(context)
@@ -139,7 +140,18 @@ class _KomoraState extends State<Komora> with WidgetsBindingObserver {
               _ => KomoraSettings(prefs: widget.prefs, appearance: appearance, mode: mode, onMode: setMode, updates: updates, onUpdatePreferenceChanged: () { unawaited(syncBackgroundUpdateSettings().catchError((_) {})); unawaited(checkUpdates()); }),
             }),
           ),
-        )),
+        ))),
+        SafeArea(child: Align(alignment: Alignment.topCenter, child: Padding(padding: const EdgeInsets.all(12), child: AnimatedSwitcher(
+          duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 300),
+          transitionBuilder: (child, animation) => FadeTransition(opacity: animation, child: SlideTransition(position: Tween<Offset>(begin: const Offset(0, -.5), end: Offset.zero).animate(CurvedAnimation(parent: animation, curve: Curves.easeOutCubic)), child: child)),
+          child: updateNotice == null ? const SizedBox.shrink(key: ValueKey('no-update-notice')) : Material(key: const ValueKey('update-notice'), elevation: 6, color: colors.primaryContainer, borderRadius: BorderRadius.circular(18), child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6), child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.system_update_rounded, color: colors.onPrimaryContainer), const SizedBox(width: 12),
+            Flexible(child: Text(updateNotice!, style: TextStyle(color: colors.onPrimaryContainer))),
+            TextButton(onPressed: () { setState(() => updateNotice = null); navigateTo(3); }, child: const Text('Lihat')),
+            IconButton(tooltip: 'Tutup', onPressed: () => setState(() => updateNotice = null), icon: const Icon(Icons.close)),
+          ]))),
+        )))),
+        ]),
         bottomNavigationBar: LiquidNavigation(selected: page, onSelected: navigateTo),
       );
       }),

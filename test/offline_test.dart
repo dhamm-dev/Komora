@@ -17,6 +17,66 @@ OfflineChapter chapter(String id) => OfflineChapter(comicId: 'comic', comicTitle
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('chapter dari komik lain masuk antrean saat unduhan berjalan tanpa duplikat', () async {
+    SharedPreferences.setMockInitialValues({});
+    final temp = await Directory.systemTemp.createTemp('komora-add-queue-');
+    try {
+      final image = File('${temp.path}/image')..writeAsBytesSync([1]);
+      final started = Completer<void>();
+      final gate = Completer<File>();
+      final manager = OfflineManager.forTesting(root: Directory('${temp.path}/downloads'),
+        pages: (id) async => [Uri.https('example.com', '/$id')],
+        image: (uri) { if (uri.path == '/1') { started.complete(); return gate.future; } return Future.value(image); },
+        freeBytes: () async => 2 * 1024 * 1024);
+      const other = OfflineChapter(comicId: 'other', comicTitle: 'Komik lain', cover: '', description: '', chapterId: '2', chapterLabel: 'Chapter 2', number: 2);
+      final job = manager.start([chapter('1')]);
+      await started.future;
+      await manager.start([other, other, chapter('1')]);
+      expect(manager.remaining.map((item) => item.chapterId), ['1', '2']);
+      gate.complete(image);
+      await job;
+      expect((await manager.all()).map((item) => item.chapterId).toSet(), {'1', '2'});
+      expect(manager.remaining, isEmpty);
+    } finally { await temp.delete(recursive: true); }
+  });
+  test('worker memulihkan batch masuk tanpa mengulang chapter duplikat', () async {
+    SharedPreferences.setMockInitialValues({});
+    final temp = await Directory.systemTemp.createTemp('komora-inbox-');
+    try {
+      final root = Directory('${temp.path}/downloads');
+      final inbox = await Directory('${root.path}/.queue-inbox').create(recursive: true);
+      await File('${inbox.path}/001.json').writeAsString(jsonEncode([chapter('1').toJson()]));
+      await File('${inbox.path}/002.json').writeAsString(jsonEncode([chapter('1').toJson(), chapter('2').toJson()]));
+      final image = File('${temp.path}/image')..writeAsBytesSync([1]);
+      final requested = <String>[];
+      final worker = OfflineManager.forTesting(root: root,
+        pages: (id) async { requested.add(id); return [Uri.https('example.com', '/$id')]; },
+        image: (_) async => image, freeBytes: () async => 2 * 1024 * 1024);
+      expect(await worker.runBackgroundQueue(), isTrue);
+      expect(requested, ['1', '2']);
+      expect(await inbox.list().toList(), isEmpty);
+      expect((await worker.all()).length, 2);
+    } finally { await temp.delete(recursive: true); }
+  });
+  testWidgets('halaman progres mengelompokkan antrean per komik', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final temp = Directory.systemTemp.createTempSync('komora-progress-');
+    try {
+      final manager = OfflineManager.forTesting(root: temp, pages: (_) async => [], freeBytes: () async => 0);
+      manager.running = true;
+      manager.status = 'Mengunduh';
+      manager.remaining = [chapter('1'), chapter('2'), const OfflineChapter(comicId: 'other', comicTitle: 'Lain', cover: '', description: '', chapterId: '3', chapterLabel: 'Chapter 3', number: 3)];
+      await tester.pumpWidget(MaterialApp(home: DownloadProgressPage(offlineManager: manager)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Contoh'), findsOneWidget);
+      expect(find.text('Lain'), findsOneWidget);
+      expect(find.text('0 chapter tersimpan · 2 dalam antrean'), findsOneWidget);
+      expect(find.text('0 chapter tersimpan · 1 dalam antrean'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      manager.dispose();
+    } finally { temp.deleteSync(recursive: true); }
+  });
   test('unduhan gagal sebagian dapat dicoba lagi dan dibaca dari file lokal', () async {
     SharedPreferences.setMockInitialValues({});
     final temp = await Directory.systemTemp.createTemp('komora-offline-retry-');

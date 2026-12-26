@@ -372,6 +372,63 @@ class _FavoritesPageState extends State<FavoritesPage> with WidgetsBindingObserv
   );
 }
 
+class DownloadProgressButton extends StatelessWidget {
+  const DownloadProgressButton({super.key});
+  @override Widget build(BuildContext context) => AnimatedBuilder(
+    animation: OfflineManager.instance,
+    builder: (context, _) => IconButton(
+      tooltip: 'Progres unduhan',
+      icon: Badge(isLabelVisible: OfflineManager.instance.running || OfflineManager.instance.remaining.isNotEmpty,
+        child: const Icon(Icons.download_for_offline_outlined)),
+      onPressed: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const DownloadProgressPage())),
+    ),
+  );
+}
+
+class DownloadProgressPage extends StatelessWidget {
+  const DownloadProgressPage({super.key, this.offlineManager});
+  @visibleForTesting
+  final OfflineManager? offlineManager;
+  @override Widget build(BuildContext context) {
+    final manager = offlineManager ?? OfflineManager.instance;
+    return Scaffold(appBar: AppBar(title: const Text('Progres unduhan')), body: AnimatedBuilder(
+      animation: manager,
+      builder: (context, _) => FutureBuilder<List<OfflineChapter>>(
+        future: manager.all(),
+        builder: (context, snapshot) {
+          if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
+          final stored = snapshot.data!;
+          final pending = manager.remaining;
+          final comics = <String, OfflineChapter>{};
+          for (final item in [...pending, ...stored]) { comics.putIfAbsent(item.comicId, () => item); }
+          if (comics.isEmpty) return const Center(child: Text('Belum ada unduhan.'));
+          return ListView(padding: const EdgeInsets.all(16), children: [
+            if (manager.running || pending.isNotEmpty) ...[
+              Text(manager.status),
+              if (manager.running) TextButton(onPressed: manager.cancel, child: const Text('Hentikan unduhan')),
+              if (!manager.running && pending.isNotEmpty) TextButton(onPressed: manager.retry, child: const Text('Coba lagi')),
+              const SizedBox(height: 12),
+            ],
+            for (final entry in comics.entries) Builder(builder: (context) {
+              final ready = stored.where((c) => c.comicId == entry.key).length;
+              final waiting = pending.where((c) => c.comicId == entry.key && !stored.any((saved) => saved.chapterId == c.chapterId)).length;
+              return Card(child: ListTile(
+                title: Text(entry.value.comicTitle, maxLines: 2, overflow: TextOverflow.ellipsis),
+                subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const SizedBox(height: 8),
+                  Text('$ready chapter tersimpan${waiting > 0 ? ' · $waiting dalam antrean' : ''}'),
+                  if (waiting > 0) ...[const SizedBox(height: 8), LinearProgressIndicator(value: ready / (ready + waiting))],
+                ]),
+                onTap: ready == 0 ? null : () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => DownloadedComicPage(comicId: entry.key, title: entry.value.comicTitle, manager: manager))),
+              ));
+            }),
+          ]);
+        },
+      ),
+    ));
+  }
+}
+
 class DownloadedComicPage extends StatelessWidget {
   const DownloadedComicPage({super.key, required this.comicId, required this.title, required this.manager});
   final String comicId, title;
@@ -905,6 +962,32 @@ class ChapterListPage extends StatefulWidget {
 
 class _ChapterListPageState extends State<ChapterListPage> {
   final api = ChapterApi();
+  final downloadSourceKey = GlobalKey();
+  final downloadTargetKey = GlobalKey();
+
+  void animateDownload() {
+    if (MediaQuery.disableAnimationsOf(context)) return;
+    final overlay = Overlay.of(context);
+    final overlayBox = overlay.context.findRenderObject() as RenderBox?;
+    final source = downloadSourceKey.currentContext?.findRenderObject() as RenderBox?;
+    final target = downloadTargetKey.currentContext?.findRenderObject() as RenderBox?;
+    if (overlayBox == null || source == null || target == null || !source.attached || !target.attached) return;
+    final from = overlayBox.globalToLocal(source.localToGlobal(source.size.center(Offset.zero)));
+    final to = overlayBox.globalToLocal(target.localToGlobal(target.size.center(Offset.zero)));
+    late OverlayEntry entry;
+    entry = OverlayEntry(builder: (_) => TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1), duration: const Duration(milliseconds: 650), curve: Curves.easeInOutCubic,
+      onEnd: () => entry.remove(),
+      builder: (context, value, _) {
+        final position = Offset.lerp(from, to, value)!;
+        return Positioned(left: position.dx - 22, top: position.dy - 22, child: IgnorePointer(child: Transform.scale(
+          scale: 1 - .45 * value, child: Material(elevation: 8, color: Theme.of(context).colorScheme.primaryContainer,
+            borderRadius: BorderRadius.circular(12), child: const SizedBox(width: 44, height: 44, child: Icon(Icons.inventory_2_rounded))),
+        )));
+      },
+    ));
+    overlay.insert(entry);
+  }
   late Future<List<ChapterData>> chapters;
   late Future<Map<String, dynamic>> details;
   late Future<List<RecommendedComic>> similar;
@@ -1129,60 +1212,14 @@ class _ChapterListPageState extends State<ChapterListPage> {
           ),
         )
         .toList();
-    OfflineManager.instance.start(downloads);
+    unawaited(OfflineManager.instance.start(downloads));
     if (!mounted) return;
-    showDialog<void>(
-      context: context,
-      builder: (context) => AnimatedBuilder(
-        animation: OfflineManager.instance,
-        builder: (context, _) {
-          final manager = OfflineManager.instance;
-          return AlertDialog(
-            title: Text(
-              manager.status.contains('tidak cukup')
-                  ? 'Ruang penyimpanan tidak cukup'
-                  : 'Unduhan chapter',
-            ),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(manager.status),
-                const SizedBox(height: 12),
-                LinearProgressIndicator(
-                  value: manager.total == 0
-                      ? null
-                      : manager.done / manager.total,
-                ),
-                const SizedBox(height: 8),
-                Text('${manager.done} / ${manager.total} chapter'),
-              ],
-            ),
-            actions: [
-              if (manager.running)
-                TextButton(
-                  onPressed: manager.cancel,
-                  child: const Text('Hentikan'),
-                ),
-              if (!manager.running && manager.remaining.isNotEmpty)
-                TextButton(
-                  onPressed: manager.retry,
-                  child: const Text('Coba lagi'),
-                ),
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Tutup'),
-              ),
-            ],
-          );
-        },
-      ),
-    );
+    animateDownload();
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Detail Komik', style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: -0.3))),
+    appBar: AppBar(title: const Text('Detail Komik', style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: -0.3)), actions: [DownloadProgressButton(key: downloadTargetKey)]),
     body: FutureBuilder<List<ChapterData>>(
       future: chapters,
       builder: (context, snapshot) {
@@ -1291,10 +1328,10 @@ class _ChapterListPageState extends State<ChapterListPage> {
                                           : 'Simpan ke favorit',
                                     ),
                                   ),
-                                  FilledButton.tonalIcon(
-                                     onPressed:
-                                         isRemovedSource(widget.id) || items.isEmpty ||
-                                            OfflineManager.instance.running
+                                   FilledButton.tonalIcon(
+                                     key: downloadSourceKey,
+                                      onPressed:
+                                          isRemovedSource(widget.id) || items.isEmpty
                                         ? null
                                         : () => downloadOptions(items, record),
                                     icon: const Icon(Icons.download),
