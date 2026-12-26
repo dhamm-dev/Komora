@@ -3,6 +3,26 @@ import 'package:komora/komikindo.dart';
 import 'dart:io';
 
 void main() {
+  test('domain baru dan lama mempertahankan ID komik serta chapter yang sama', () async {
+    final catalog = KomikIndo.parseCatalog('''
+      <article class="k3-card k3-archive"><div class="k3-copy"><h3><a href="https://komikindo.lat/komik/a/">A</a></h3></div></article>
+      <article class="k3-card k3-archive"><div class="k3-copy"><h3><a href="https://komikindo.sh/komik/a/">Duplikat</a></h3></div></article>
+      <article class="k3-card k3-archive"><div class="k3-copy"><h3><a href="https://komikindo.lat.evil.example/komik/b/">Palsu</a></h3></div></article>
+      <article class="k3-card k3-archive"><div class="k3-copy"><h3><a href="https://komikindo.lat:8443/komik/c/">Port</a></h3></div></article>''');
+    expect(catalog.map((item) => item.id), ['komikindo:/komik/a/']);
+    final chapters = KomikIndo.parseChapters('''
+      <span class="lchx"><a href="https://komikindo.lat/a-chapter-2/">Chapter 2</a></span>
+      <span class="lchx"><a href="/a-chapter-1/">Chapter 1</a></span>
+      <span class="lchx"><a href="http://komikindo.lat/a-chapter-0/">Chapter 0</a></span>''');
+    expect(chapters.map((item) => item.id), ['komikindo:/a-chapter-2/', 'komikindo:/a-chapter-1/']);
+    final requested = <Uri>[];
+    final source = KomikIndo(fetch: (uri) async { requested.add(uri); return '<section id="sinopsis"></section>'; });
+    await source.details('komikindo:/komik/a/');
+    await source.chapters('komikindo:/komik/a/');
+    await source.pages('komikindo:/a-chapter-2/');
+    expect(requested.map((uri) => uri.host), everyElement('komikindo.lat'));
+    expect(requested.map((uri) => uri.path), ['/komik/a/', '/komik/a/', '/a-chapter-2/']);
+  });
   test('tanggal chapter hanya memakai tanggal pasti dari sumber', () {
     final chapters = KomikIndo.parseChapters('''<ul>
       <li><span class="lchx"><a href="https://komikindo.sh/a/">Chapter 2</a></span><span class="dt"><time datetime="2026-12-14T10:00:00Z">14 Des 2026</time></span></li>

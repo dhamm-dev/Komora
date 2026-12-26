@@ -3,6 +3,8 @@ import 'package:html/parser.dart' as html;
 import 'cache.dart';
 
 const komikindoPrefix = 'komikindo:';
+const komikindoHost = 'komikindo.lat';
+const _komikindoHosts = {komikindoHost, 'komikindo.sh'};
 
 class KomikIndoComic {
   const KomikIndoComic(this.id, this.title, this.cover);
@@ -21,8 +23,15 @@ class KomikIndo {
   KomikIndo({this.fetch});
   final Future<String> Function(Uri)? fetch;
   static Uri _url(String path) {
-    final uri = Uri.https('komikindo.sh', path);
+    final uri = Uri.https(komikindoHost, path);
     if (!uri.path.startsWith('/')) throw const FormatException('URL sumber tidak valid');
+    return uri;
+  }
+  static Uri? _sourceLink(String value) {
+    final raw = Uri.tryParse(value);
+    if (raw == null || value.isEmpty) return null;
+    final uri = Uri.https(komikindoHost, '/').resolveUri(raw);
+    if (uri.scheme != 'https' || !_komikindoHosts.contains(uri.host) || uri.hasPort || uri.userInfo.isNotEmpty) return null;
     return uri;
   }
   static String _path(String id) {
@@ -37,9 +46,9 @@ class KomikIndo {
     return file.readAsString();
   }
   Future<List<KomikIndoComic>> browse({String query = '', int page = 1, Set<String> genres = const {}}) async {
-    final uri = query.isEmpty ? Uri.https('komikindo.sh', page <= 1 ? '/daftar-manga/' : '/daftar-manga/page/$page/',
+    final uri = query.isEmpty ? Uri.https(komikindoHost, page <= 1 ? '/daftar-manga/' : '/daftar-manga/page/$page/',
         genres.isEmpty ? null : {'genre[]': genres.first})
-        : Uri.https('komikindo.sh', page <= 1 ? '/' : '/page/$page/', {'s': query});
+        : Uri.https(komikindoHost, page <= 1 ? '/' : '/page/$page/', {'s': query});
     try {
       final body = await _get(uri);
       final doc = html.parse(body);
@@ -58,13 +67,11 @@ class KomikIndo {
     final seen = <String>{};
     for (final card in doc.querySelectorAll('.animposx, article.k3-card.k3-archive')) {
       final link = card.querySelector('.tt h3 a, .k3-copy h3 a');
-      final raw = Uri.tryParse(link?.attributes['href'] ?? '');
-      final uri = raw == null ? null : Uri.https('komikindo.sh', '/').resolveUri(raw);
+      final uri = _sourceLink(link?.attributes['href'] ?? '');
       final title = link?.text.trim() ?? '';
       final img = card.querySelector('img');
       final cover = img?.attributes['data-src'] ?? img?.attributes['src'] ?? '';
-      if (uri == null || uri.scheme != 'https' || uri.host != 'komikindo.sh' || uri.hasPort || uri.userInfo.isNotEmpty ||
-          !uri.path.startsWith('/komik/') || title.isEmpty || !seen.add(uri.path)) { continue; }
+      if (uri == null || !uri.path.startsWith('/komik/') || title.isEmpty || !seen.add(uri.path)) { continue; }
       result.add(KomikIndoComic('$komikindoPrefix${uri.path}', title, cover));
     }
     return result;
@@ -107,10 +114,10 @@ class KomikIndo {
     final results = <KomikIndoComic>[];
     for (final card in doc.querySelectorAll('#mirip .serieslist li')) {
       final link = card.querySelector('h3 a');
-      final uri = Uri.tryParse(link?.attributes['href'] ?? '');
+      final uri = _sourceLink(link?.attributes['href'] ?? '');
       final title = link?.text.trim() ?? '';
       final cover = card.querySelector('img')?.attributes['data-src'] ?? card.querySelector('img')?.attributes['src'] ?? '';
-      if (uri != null && uri.scheme == 'https' && uri.host == 'komikindo.sh' && uri.path.startsWith('/komik/') && title.isNotEmpty) {
+      if (uri != null && uri.path.startsWith('/komik/') && title.isNotEmpty) {
         results.add(KomikIndoComic('$komikindoPrefix${uri.path}', title, cover));
       }
     }
@@ -124,10 +131,10 @@ class KomikIndo {
     final chapters = <KomikIndoChapter>[];
     final seen = <String>{};
     for (final link in doc.querySelectorAll('.lchx a')) {
-      final uri = Uri.tryParse(link.attributes['href'] ?? '');
+      final uri = _sourceLink(link.attributes['href'] ?? '');
       final text = link.text.trim();
       final match = RegExp(r'chapter\s*(\d+(?:\.\d+)?)', caseSensitive: false).firstMatch(text);
-      if (uri == null || uri.host != 'komikindo.sh' || match == null || !seen.add(uri.path)) continue;
+      if (uri == null || match == null || !seen.add(uri.path)) continue;
       final dateContainer = link.parent?.parent?.querySelector('.dt');
       final dateElement = dateContainer?.querySelector('[datetime], time, [title]');
       final rawDate = dateElement?.attributes['datetime'] ?? dateElement?.attributes['title'] ?? '';

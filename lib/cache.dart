@@ -176,7 +176,7 @@ class CachedComicImage extends StatefulWidget {
 Map<String, String> comicImageHeaders(Uri uri) {
   if (uri.host == 'cdn.shinigami.gg') return {};
   if (uri.host == 'webtoon-phinf.pstatic.net' || uri.host == 'swebtoon-phinf.pstatic.net') return {'Referer': 'https://www.webtoons.com/'};
-  return {'Referer': 'https://komikindo.sh/'};
+  return {'Referer': 'https://komikindo.lat/'};
 }
 class _CachedComicImageState extends State<CachedComicImage> {
   late Future<File> file;

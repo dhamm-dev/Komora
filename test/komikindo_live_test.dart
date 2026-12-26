@@ -35,7 +35,7 @@ void main() {
         final pages = await source.pages(chapters.first.id);
         expect(pages, isNotEmpty);
         final request = await client.getUrl(pages.first);
-        request.headers.set(HttpHeaders.refererHeader, 'https://komikindo.sh/');
+        request.headers.set(HttpHeaders.refererHeader, 'https://komikindo.lat/');
         final response = await request.close().timeout(const Duration(seconds: 30));
         expect(response.statusCode, 200);
         expect(response.headers.contentType?.mimeType, startsWith('image/'));
