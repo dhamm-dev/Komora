@@ -1,6 +1,6 @@
 <div align="center">
 
-# Komora
+<h1 align="center"><img src="assets/komora-title.gif" alt="Komora" width="360"></h1>
 
 **Ruang nyaman untuk menikmati cerita favoritmu.**
 
